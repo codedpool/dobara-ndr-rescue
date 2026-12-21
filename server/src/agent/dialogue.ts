@@ -1,0 +1,365 @@
+import type { ReasonCode, Slot } from "../tms/types.js";
+import { classify, istNow, parseDay, parseSlot, slotHasPassed, validDates, type DayResult } from "./dates.js";
+import { datesList, dateLabel, missingList, render, SLOT_LABEL, type Lang, type P, type TplKey } from "./i18n.js";
+import { normalizeDigits } from "./pii.js";
+import type { Ctx, DialogueState, Outcome, Pending, StepResult, Understanding, WriteRequest } from "./types.js";
+
+const CLARIFY_LIMIT = 3;
+const SCHEDULE_REASONS: ReasonCode[] = ["CUSTOMER_NOT_REACHABLE", "FUTURE_DELIVERY_REQUESTED", "COD_NOT_READY", "CUSTOMER_REFUSED"];
+
+// ---------------------------------------------------------------------------
+// starting a conversation
+// ---------------------------------------------------------------------------
+
+export interface NdrContext {
+  reason: ReasonCode;
+  remark: string;
+  brand: string;
+  name: string;
+  city: string;
+  line1: string;
+  pincode: string;
+  preferredLanguage: string | null;
+}
+
+const TAMIL_CITIES = new Set(["chennai", "coimbatore", "madurai", "trichy", "salem"]);
+const ENGLISH_CITIES = new Set(["bengaluru", "bangalore", "hyderabad", "pune"]);
+
+export function preferredToLang(p: string | null | undefined): Lang | null {
+  return p === "en" ? "en" : p === "hi" ? "hi" : p === "ta" ? "ta" : null;
+}
+
+/** Languages for the opener. Unknown preference falls back to the city's usual language plus English. */
+export function openerLangs(n: Pick<NdrContext, "preferredLanguage" | "city">): Lang[] {
+  const known = preferredToLang(n.preferredLanguage);
+  if (known) return [known];
+  const city = n.city.trim().toLowerCase();
+  if (TAMIL_CITIES.has(city)) return ["ta", "en"];
+  if (ENGLISH_CITIES.has(city)) return ["en"];
+  return ["hi", "en"];
+}
+
+const remarkFlags = (remark: string) => ({
+  pincode: /pincode/i.test(remark),
+  house: /house number|incomplete/i.test(remark),
+  landmark: /landmark|locate/i.test(remark),
+  notOrdered: /not ordered|never ordered/i.test(remark),
+});
+
+export function initialState(n: NdrContext): DialogueState {
+  return {
+    stage: "collecting",
+    reason: n.reason,
+    remark: n.remark,
+    brand: n.brand,
+    name: n.name.split(/\s+/)[0] ?? n.name,
+    city: n.city,
+    onFile: { line1: n.line1, pincode: n.pincode },
+    lang: preferredToLang(n.preferredLanguage),
+    langLocked: false,
+    slots: {},
+    pending: null,
+    clarify: 0,
+    outcome: null,
+    decisions: 0,
+  };
+}
+
+function openerKey(n: NdrContext): TplKey {
+  const f = remarkFlags(n.remark);
+  switch (n.reason) {
+    case "CUSTOMER_NOT_REACHABLE": return "opener_not_reached";
+    case "FUTURE_DELIVERY_REQUESTED": return "opener_future";
+    case "ADDRESS_ISSUE": return f.pincode ? "opener_address_pincode" : f.house ? "opener_address_house" : "opener_address_landmark";
+    case "CUSTOMER_REFUSED": return f.notOrdered ? "opener_not_ordered" : "opener_refused";
+    case "COD_NOT_READY": return "opener_cod_not_ready";
+    default: return "opener_not_reached";
+  }
+}
+
+export function buildOpener(n: NdrContext, now: Date): string {
+  const key = openerKey(n);
+  const dates = validDates(now);
+  return openerLangs(n)
+    .map((l) => render(key, l, { name: n.name.split(/\s+/)[0], brand: n.brand, pincode: n.pincode, dates: datesList(dates, l) }))
+    .join("\n\n");
+}
+
+// ---------------------------------------------------------------------------
+// reading the customer's message
+// ---------------------------------------------------------------------------
+
+export function replyLangFor(u: Understanding): Lang | null {
+  switch (u.language) {
+    case "en": return "en";
+    case "hinglish": return "hinglish";
+    case "hi": return u.script === "devanagari" ? "hi" : "hinglish";
+    case "ta": return u.script === "tamil" ? "ta" : "en";
+    default: return null;
+  }
+}
+
+/** Fields we trust only if the customer actually wrote them. */
+export function groundedIn(field: string | null, text: string): string | null {
+  if (!field) return null;
+  const norm = (s: string) => normalizeDigits(s.normalize("NFC").toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const f = norm(field);
+  if (!f) return null;
+  const t = ` ${norm(text)} `;
+  const tokens = f.split(" ");
+  const hit = tokens.filter((tok) => t.includes(` ${tok} `) || t.includes(tok)).length;
+  return hit / tokens.length >= 0.8 ? field.trim() : null;
+}
+
+export function readPincode(text: string, u: Understanding): { pincode: string | null; bad: boolean } {
+  const n = normalizeDigits(text);
+  const six = /(?<!\d)([1-9]\d{5})(?!\d)/.exec(n);
+  if (six) return { pincode: six[1]!, bad: false };
+  const fromModel = u.pincode ? normalizeDigits(u.pincode).replace(/\D/g, "") : "";
+  if (fromModel && /^[1-9]\d{5}$/.test(fromModel) && n.includes(fromModel)) return { pincode: fromModel, bad: false };
+  // a pincode-looking number that is not 6 digits (5 or 7 digits near the word "pin", or standalone)
+  if (/pin\s*(?:code)?\D{0,6}\d{3,5}(?!\d)/i.test(n) || /pin\s*(?:code)?\D{0,6}\d{7,}/i.test(n) || (fromModel && /^\d{4,8}$/.test(fromModel) && n.includes(fromModel))) return { pincode: null, bad: true };
+  if (/(?<![\d/])\d{5}(?![\d/])/.test(n) && u.intent !== "off_topic") return { pincode: null, bad: true };
+  return { pincode: null, bad: false };
+}
+
+function readDay(text: string, u: Understanding, now: Date): DayResult {
+  const fromText = parseDay(text, now);
+  if (fromText.ok || fromText.reason !== "none") return fromText;
+  return u.datePhrase ? parseDay(u.datePhrase, now) : fromText;
+}
+
+function readSlot(text: string, u: Understanding): Slot | null {
+  return parseSlot(text) ?? (u.datePhrase ? parseSlot(u.datePhrase) : null) ?? u.slot ?? (u.anyTime ? "morning" : null);
+}
+
+// ---------------------------------------------------------------------------
+// the state machine
+// ---------------------------------------------------------------------------
+
+function params(s: DialogueState, lang: Lang, now: Date, extra: P = {}): P {
+  return { name: s.name, brand: s.brand, dates: datesList(validDates(now), lang), ...extra };
+}
+
+function reprompt(s: DialogueState, lang: Lang, now: Date): string {
+  const p = params(s, lang, now);
+  if (s.stage === "confirming" && s.pending) return confirmText(s.pending, lang);
+  switch (s.reason) {
+    case "ADDRESS_ISSUE": return render("reprompt_address", lang, p);
+    case "CUSTOMER_REFUSED": return render("reprompt_refused", lang, p);
+    case "COD_NOT_READY": return render("reprompt_cod", lang, p);
+    default: return render("reprompt_schedule", lang, p);
+  }
+}
+
+function confirmText(pending: Pending, lang: Lang): string {
+  switch (pending.kind) {
+    case "reattempt": return render("confirm_reattempt", lang, { date: dateLabel(pending.date, lang), slot: SLOT_LABEL[lang][pending.slot] });
+    case "address": return render("confirm_address", lang, { line1: pending.line1, landmark: pending.landmark, pincode: pending.pincode });
+    case "prepaid": return render("confirm_prepaid", lang);
+    case "rto": return render("confirm_rto", lang);
+  }
+}
+
+const done = (s: DialogueState, outcome: Outcome, stage: DialogueState["stage"] = "done"): DialogueState => ({ ...s, stage, outcome, pending: null, clarify: 0 });
+
+export async function step(prev: DialogueState, u: Understanding, text: string, ctx: Ctx): Promise<StepResult> {
+  let s: DialogueState = { ...prev, slots: { ...prev.slots } };
+  const informative = !["yes", "no", "opt_out"].includes(u.intent) && text.trim().split(/\s+/).length >= 1;
+
+  // language: lock on the first informative message, switch only on a clear change of script
+  const detected = replyLangFor(u);
+  if (detected && informative) {
+    if (!s.langLocked) s = { ...s, lang: detected, langLocked: true };
+    else if ((u.script === "devanagari" && s.lang !== "hi") || (u.script === "tamil" && s.lang !== "ta")) s = { ...s, lang: detected };
+  }
+  const lang: Lang = s.lang ?? detected ?? "en";
+  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
+  const rp = () => reprompt(s, lang, ctx.now);
+
+  // -- things that apply in every stage ---------------------------------------
+  if (u.intent === "opt_out") return optOut(s, lang, ctx);
+  if (s.stage === "closed" || s.stage === "opted_out" || s.stage === "handed_off") return { state: s, replies: [] };
+
+  if (u.intent === "abuse") return { state: done(s, "closed", "closed"), replies: [out("abuse_close")], handoff: { reason: "abusive customer" } };
+  if (u.intent === "human") return { state: done(s, "handed_off", "handed_off"), replies: [out("handoff_ack")], handoff: { reason: "customer asked for a person" } };
+  if (u.intent === "discount") return { state: s, replies: [out("no_promise", { reprompt: rp() })] };
+  if (u.intent === "off_topic") return { state: s, replies: [out("redirect", { reprompt: rp() })] };
+
+  const day = readDay(text, u, ctx.now);
+  const slot = readSlot(text, u);
+
+  // -- finished conversations only reopen for concrete new details ------------
+  if (s.stage === "done") {
+    const concrete = day.ok || slot !== null || u.line1 !== null || u.intent === "refuse" || u.intent === "prepaid";
+    if (!concrete) return { state: s, replies: [out("already_done")] };
+    s = { ...s, stage: "collecting", pending: null, slots: {}, outcome: null };
+  }
+
+  // -- confirming -----------------------------------------------------------------
+  if (s.stage === "confirming" && s.pending) {
+    const changed = pendingChange(s, u, text, day, slot);
+    if (changed) { s = { ...s, stage: "collecting", pending: null }; /* fall through and re-collect */ }
+    else if (u.intent === "yes") return execute(s, s.pending, lang, ctx);
+    else if (u.intent === "refuse" && s.pending.kind !== "rto") return toRto(s, lang, ctx, text);
+    else if (u.intent === "no") {
+      s = { ...s, stage: "collecting", pending: null, slots: s.pending.kind === "reattempt" ? {} : { ...s.slots } };
+      return { state: s, replies: [out("ask_change")] };
+    } else if (u.intent === "prepaid" && s.pending.kind !== "prepaid" && s.reason === "COD_NOT_READY") {
+      return toPrepaid(s, lang, ctx);
+    } else {
+      return unclear(s, lang, ctx);
+    }
+  }
+
+  // -- collecting -----------------------------------------------------------------
+  if (u.intent === "refuse") return toRto(s, lang, ctx, text);
+  if (u.intent === "prepaid" && s.reason === "COD_NOT_READY") return toPrepaid(s, lang, ctx);
+  if (s.reason === "ADDRESS_ISSUE") return collectAddress(s, u, text, lang, ctx);
+  if (SCHEDULE_REASONS.includes(s.reason)) return collectSchedule(s, u, day, slot, lang, ctx);
+  return unclear(s, lang, ctx);
+}
+
+function pendingChange(s: DialogueState, u: Understanding, text: string, day: DayResult, slot: Slot | null): boolean {
+  const p = s.pending!;
+  if (p.kind === "reattempt") return (day.ok && day.date !== p.date) || (slot !== null && slot !== p.slot) || (!day.ok && day.reason !== "none");
+  if (p.kind === "address") {
+    const pin = readPincode(text, u);
+    const l1 = groundedIn(u.line1, text);
+    const lm = groundedIn(u.landmark, text);
+    return (pin.pincode !== null && pin.pincode !== p.pincode) || pin.bad || (l1 !== null && l1 !== p.line1) || (lm !== null && lm !== p.landmark);
+  }
+  return false;
+}
+
+async function optOut(s: DialogueState, lang: Lang, ctx: Ctx): Promise<StepResult> {
+  await ctx.execute({ action: "opt_out" }, s);
+  return { state: { ...s, stage: "opted_out", outcome: "opt_out", pending: null }, replies: [render("optout_done", lang)] };
+}
+
+function unclear(s: DialogueState, lang: Lang, ctx: Ctx): StepResult {
+  const clarify = s.clarify + 1;
+  const next = { ...s, clarify };
+  if (clarify >= CLARIFY_LIMIT) {
+    return { state: done(next, "handed_off", "handed_off"), replies: [render("handoff_ack", lang)], handoff: { reason: "could not understand the customer" } };
+  }
+  return { state: next, replies: [render("clarify", lang, { reprompt: reprompt(next, lang, ctx.now) })] };
+}
+
+function toRto(s: DialogueState, lang: Lang, ctx: Ctx, text: string): StepResult {
+  if (ctx.allowed && !ctx.allowed("rto")) return { state: s, replies: [render("handoff_ack", lang)], handoff: { reason: "return not allowed for this brand" } };
+  const notOrdered = /never ordered|not ordered|didn'?t order|did not order|order hi nahi|order nahi kiya|ऑर्डर नहीं किया|ऑर्डर ही नहीं|ஆர்டர் செய்யவில்லை/i.test(text) || remarkFlags(s.remark).notOrdered;
+  const pending: Pending = { kind: "rto", reason: notOrdered ? "customer says not ordered" : "customer refused delivery" };
+  const next = { ...s, stage: "confirming" as const, pending, clarify: 0 };
+  return { state: next, replies: [render("confirm_rto", lang)] };
+}
+
+function toPrepaid(s: DialogueState, lang: Lang, ctx: Ctx): StepResult {
+  if (ctx.allowed && !ctx.allowed("prepaid")) return { state: s, replies: [render("handoff_ack", lang)], handoff: { reason: "prepaid not allowed for this brand" } };
+  const pending: Pending = { kind: "prepaid" };
+  return { state: { ...s, stage: "confirming", pending, clarify: 0 }, replies: [render("confirm_prepaid", lang)] };
+}
+
+async function collectSchedule(s: DialogueState, u: Understanding, day: DayResult, slot: Slot | null, lang: Lang, ctx: Ctx): Promise<StepResult> {
+  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
+  if (ctx.allowed && !ctx.allowed("reattempt")) return { state: s, replies: [out("handoff_ack")], handoff: { reason: "reattempt not allowed for this brand" } };
+
+  if (!day.ok && day.reason !== "none") {
+    const key: TplKey = day.reason === "sunday" ? "day_sunday" : "day_window";
+    const next = { ...s, slots: { ...s.slots, ...(slot ? { slot } : {}) } };
+    return { state: next, replies: [out(key)] };
+  }
+  const slots = { ...s.slots, ...(day.ok ? { date: day.date } : {}), ...(slot ? { slot } : {}) };
+  let next: DialogueState = { ...s, slots };
+
+  if (slots.date && slots.slot) {
+    if (slotHasPassed(slots.date, slots.slot, ctx.now)) {
+      next = { ...next, slots: {} };
+      return { state: next, replies: [out("slot_passed")] };
+    }
+    const pending: Pending = { kind: "reattempt", date: slots.date, slot: slots.slot };
+    next = { ...next, stage: "confirming", pending, clarify: 0 };
+    return { state: next, replies: [confirmText(pending, lang)] };
+  }
+  if (slots.date) return { state: { ...next, clarify: 0 }, replies: [out("ask_slot", { date: dateLabel(slots.date, lang) })] };
+  if (slots.slot) return { state: { ...next, clarify: 0 }, replies: [out("ask_day", { slot: SLOT_LABEL[lang][slots.slot] })] };
+  void u;
+  return unclear(next, lang, ctx);
+}
+
+async function collectAddress(s: DialogueState, u: Understanding, text: string, lang: Lang, ctx: Ctx): Promise<StepResult> {
+  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
+  if (ctx.allowed && !ctx.allowed("address")) return { state: s, replies: [out("handoff_ack")], handoff: { reason: "address change not allowed for this brand" } };
+
+  const flags = remarkFlags(s.remark);
+  const slots = { ...s.slots };
+  const line1 = groundedIn(u.line1, text);
+  const landmark = groundedIn(u.landmark, text);
+  if (line1) slots.line1 = line1;
+  if (landmark) slots.landmark = landmark;
+
+  const pin = readPincode(text, u);
+  let pinProblem: "invalid" | "unserviceable" | null = pin.bad ? "invalid" : null;
+  if (pin.pincode) {
+    const check = await ctx.checkPincode(pin.pincode);
+    if (!check.valid) pinProblem = "invalid";
+    else if (!check.serviceable) {
+      return {
+        state: done({ ...s, slots }, "handed_off", "handed_off"),
+        replies: [out("pincode_unserviceable", { pincode: pin.pincode })],
+        handoff: { reason: `pincode ${pin.pincode} not serviceable` },
+      };
+    } else slots.pincode = pin.pincode;
+  }
+  if (pinProblem) {
+    delete slots.pincode;
+    return { state: { ...s, slots, clarify: 0 }, replies: [out("pincode_invalid")] };
+  }
+
+  const finalLine1 = slots.line1 ?? (flags.house ? undefined : s.onFile.line1);
+  const finalPin = slots.pincode ?? (flags.pincode ? undefined : s.onFile.pincode);
+  const missing: ("house" | "landmark" | "pincode")[] = [];
+  if (!finalLine1 || (flags.house && slots.line1 && !/\d/.test(slots.line1))) missing.push("house");
+  if (!slots.landmark) missing.push("landmark");
+  if (!finalPin) missing.push("pincode");
+
+  const gotNothing = !line1 && !landmark && !pin.pincode;
+  if (gotNothing) return unclear({ ...s, slots }, lang, ctx);
+  if (missing.length) return { state: { ...s, slots, clarify: 0 }, replies: [out("ask_address", { missing: missingList(missing, lang) })] };
+
+  const pending: Pending = { kind: "address", line1: finalLine1!, landmark: slots.landmark!, pincode: finalPin!, city: s.city };
+  const next: DialogueState = { ...s, slots, stage: "confirming", pending, clarify: 0 };
+  return { state: next, replies: [confirmText(pending, lang)] };
+}
+
+async function execute(s: DialogueState, pending: Pending, lang: Lang, ctx: Ctx): Promise<StepResult> {
+  const req: WriteRequest =
+    pending.kind === "reattempt" ? { action: "reattempt", date: pending.date, slot: pending.slot }
+    : pending.kind === "address" ? { action: "address", line1: pending.line1, landmark: pending.landmark, city: pending.city, pincode: pending.pincode }
+    : pending.kind === "prepaid" ? { action: "prepaid" }
+    : { action: "rto", reason: pending.reason };
+
+  const withDecision = { ...s, decisions: s.decisions + 1 };
+  const res = await ctx.execute(req, withDecision);
+  if (!res.ok) {
+    return { state: done(withDecision, "handed_off", "handed_off"), replies: [render("write_failed", lang)], handoff: { reason: `write failed: ${res.reason}` } };
+  }
+  switch (pending.kind) {
+    case "reattempt":
+      return { state: done(withDecision, "reattempt"), replies: [render("reattempt_done", lang, { date: dateLabel(pending.date, lang), slot: SLOT_LABEL[lang][pending.slot] })] };
+    case "address":
+      return { state: done(withDecision, "address_update"), replies: [render("address_done", lang, { line1: pending.line1, landmark: pending.landmark, pincode: pending.pincode })] };
+    case "prepaid":
+      return { state: done(withDecision, "prepaid"), replies: [render("prepaid_done", lang, { link: res.link ?? undefined })] };
+    case "rto":
+      return { state: done(withDecision, "rto"), replies: [render("rto_done", lang)] };
+  }
+}
+
+/** Reminder, sent once when the customer has not replied. */
+export function reminderText(s: DialogueState, now: Date): string {
+  const lang: Lang = s.lang ?? "en";
+  return render("reminder", lang, params(s, lang, now, { reprompt: reprompt(s, lang, now) }));
+}
+
+export { classify, istNow };

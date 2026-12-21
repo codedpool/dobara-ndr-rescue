@@ -54,7 +54,7 @@ export const SLOT_LABEL: Record<Lang, Record<Slot, string>> = {
 export function dateLabel(ymd: string, lang: Lang): string {
   const m = Number(ymd.slice(5, 7)) - 1;
   const d = Number(ymd.slice(8, 10));
-  return `${WEEKDAY[lang][dowOf(ymd)]}, ${d} ${MONTH[lang][m]}`;
+  return `${WEEKDAY[lang][dowOf(ymd)]} ${d} ${MONTH[lang][m]}`;
 }
 export const datesList = (ymds: string[], lang: Lang) => ymds.map((d) => dateLabel(d, lang)).join(", ");
 

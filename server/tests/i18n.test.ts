@@ -3,7 +3,7 @@ import { bilingual, dateLabel, LANGS, render, T, type P, type TplKey } from "../
 import { isOptOut, promisesMoney } from "../src/agent/safety.js";
 
 const params: P = {
-  name: "Kavya", brand: "Wakefit", dates: "Tue, 22 Dec, Wed, 23 Dec", date: "Tue, 22 Dec", slot: "morning",
+  name: "Kavya", brand: "Wakefit", dates: "Tue 22 Dec, Wed 23 Dec", date: "Tue 22 Dec", slot: "morning",
   line1: "Flat 302, Shanti Apartments", landmark: "SBI ATM", pincode: "560038", missing: "the 6-digit pincode",
   link: "https://pay.example/AWB1", reprompt: "Please tell me a day and a time.",
 };
@@ -53,9 +53,9 @@ describe("reply templates", () => {
   });
 
   it("labels dates in each language", () => {
-    expect(dateLabel("2026-12-22", "en")).toBe("Tue, 22 Dec");
-    expect(dateLabel("2026-12-22", "hinglish")).toBe("Mangalvar, 22 Dec");
-    expect(dateLabel("2026-12-22", "hi")).toBe("मंगलवार, 22 दिसंबर");
-    expect(dateLabel("2026-12-22", "ta")).toBe("செவ்வாய், 22 டிசம்பர்");
+    expect(dateLabel("2026-12-22", "en")).toBe("Tue 22 Dec");
+    expect(dateLabel("2026-12-22", "hinglish")).toBe("Mangalvar 22 Dec");
+    expect(dateLabel("2026-12-22", "hi")).toBe("मंगलवार 22 दिसंबर");
+    expect(dateLabel("2026-12-22", "ta")).toBe("செவ்வாய் 22 டிசம்பர்");
   });
 });
