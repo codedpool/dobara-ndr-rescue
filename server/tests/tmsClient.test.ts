@@ -1,0 +1,154 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { TmsClient, TmsRejectedError, TmsUnavailableError, type TmsEvent } from "../src/tms/client.js";
+import { Priority } from "../src/tms/limiter.js";
+import { FakeTms } from "./helpers/fakeTms.js";
+
+let tms: FakeTms;
+let n = 0;
+
+beforeAll(async () => {
+  tms = new FakeTms(120);
+  await tms.start();
+});
+afterAll(async () => {
+  await tms.stop();
+});
+beforeEach(() => {
+  tms.applied.length = 0;
+  tms.requestTimes.length = 0;
+  tms.idempotency = true;
+});
+
+function client(over: Partial<ConstructorParameters<typeof TmsClient>[0]> = {}, events?: TmsEvent[]) {
+  return new TmsClient({
+    baseUrl: tms.baseUrl,
+    apiKey: `test-key-${n++}`, // fresh limiter per test
+    ratePerMin: 1000,
+    windowMs: 1000,
+    timeoutMs: 2000,
+    baseDelayMs: 1,
+    maxDelayMs: 5,
+    onEvent: events ? (e) => events.push(e) : undefined,
+    ...over,
+  });
+}
+
+const slot = { date: "2026-12-22", slot: "morning" as const };
+
+describe("reads", () => {
+  it("retries transient 500s and still returns the shipment", async () => {
+    tms.queueFaults("500_before", "500_before");
+    const s = await client().getShipment("AWB0001");
+    expect(s.awb).toBe("AWB0001");
+  });
+
+  it("does not retry a definite 4xx", async () => {
+    const before = tms.requestCount;
+    await expect(client().getShipment("NOPE")).rejects.toBeInstanceOf(TmsRejectedError);
+    expect(tms.requestCount - before).toBe(1);
+  });
+});
+
+describe("idempotent writes when the response is lost", () => {
+  it("connection dropped after the write applied: retry replays, one reschedule", async () => {
+    tms.queueFaults("drop_after_apply");
+    const events: TmsEvent[] = [];
+    const out = await client({}, events).reattempt("AWB0002", slot, "key-drop-1");
+    expect(out.replay).toBe(true);
+    expect(tms.appliedFor("AWB0002", "reattempt")).toHaveLength(1);
+    expect(tms.shipment("AWB0002").timeline.filter((t) => t.event === "REATTEMPT_SCHEDULED")).toHaveLength(1);
+    expect(events.some((e) => e.type === "retry")).toBe(true);
+  });
+
+  it("500 after the write applied: retry replays, one reschedule", async () => {
+    tms.queueFaults("500_after_apply", "500_after_apply");
+    await client().reattempt("AWB0003", slot, "key-500-1");
+    expect(tms.appliedFor("AWB0003", "reattempt")).toHaveLength(1);
+  });
+
+  it("gives up as ambiguous after repeated lost responses, still applied only once", async () => {
+    tms.queueFaults("drop_after_apply", "drop_after_apply", "drop_after_apply");
+    const err = await client({ maxAttempts: 3 })
+      .reattempt("AWB0004", slot, "key-amb-1")
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(TmsUnavailableError);
+    expect((err as TmsUnavailableError).ambiguous).toBe(true);
+    expect(tms.appliedFor("AWB0004", "reattempt")).toHaveLength(1);
+  });
+
+  it("a failure before the server applied anything is retried and applied once", async () => {
+    tms.queueFaults("drop_before_apply", "500_before");
+    await client().reattempt("AWB0005", slot, "key-pre-1");
+    expect(tms.appliedFor("AWB0005", "reattempt")).toHaveLength(1);
+  });
+
+  it("every write carries an idempotency key (a blind retry would otherwise double-book)", async () => {
+    tms.idempotency = false; // a TMS that ignores keys
+    tms.queueFaults("drop_after_apply");
+    await client().reattempt("AWB0006", slot, "key-ignored-1");
+    // the client cannot protect us here, which is why write-back verifies state before retrying
+    expect(tms.appliedFor("AWB0006", "reattempt")).toHaveLength(2);
+  });
+
+  it("refuses to send a write without a key", async () => {
+    await expect(client().reattempt("AWB0007", slot, "")).rejects.toThrow(/idempotency key/);
+  });
+
+  it("surfaces a definite validation error without retrying", async () => {
+    const before = tms.requestCount;
+    const bad = { date: "2026-12-22", slot: "night" as unknown as "morning" };
+    await expect(client().reattempt("AWB0008", bad, "key-bad-1")).rejects.toMatchObject({ status: 422, code: "BAD_SLOT" });
+    expect(tms.requestCount - before).toBe(1);
+    expect(tms.appliedFor("AWB0008")).toHaveLength(0);
+  });
+});
+
+describe("rate limits", () => {
+  it("honours Retry-After on 429 and then succeeds", async () => {
+    tms.queueFaults({ status: 429, retryAfter: "1" });
+    const events: TmsEvent[] = [];
+    const t0 = Date.now();
+    await client({}, events).getPincode("400013");
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(950);
+    expect(events.find((e) => e.type === "retry")).toMatchObject({ delayMs: 1000 });
+  });
+
+  it("keeps the request rate under the cap on the wire", async () => {
+    const c = client({ ratePerMin: 5, windowMs: 500 });
+    await Promise.all(Array.from({ length: 12 }, (_, i) => c.getShipment(`AWB${String(i).padStart(4, "0")}`)));
+    const t = [...tms.requestTimes].sort((a, b) => a - b);
+    for (let i = 5; i < t.length; i++) expect(t[i]! - t[i - 5]!).toBeGreaterThanOrEqual(490);
+  });
+
+  it("serves chat writes ahead of queued background polling", async () => {
+    const c = client({ ratePerMin: 1, windowMs: 300 });
+    const order: string[] = [];
+    const first = c.getShipment("AWB0010", Priority.poll).then(() => order.push("first"));
+    const poll = c.getShipment("AWB0011", Priority.poll).then(() => order.push("poll"));
+    const chat = c.reattempt("AWB0012", slot, "key-prio-1", Priority.chat).then(() => order.push("chat"));
+    await Promise.all([first, poll, chat]);
+    expect(order).toEqual(["first", "chat", "poll"]);
+  });
+});
+
+describe("pagination", () => {
+  it("walks every page and returns each event once", async () => {
+    const seen: string[] = [];
+    for await (const p of client().iterateNdr({ perPage: 50 })) seen.push(...p.items.map((i) => i.awb));
+    expect(seen).toHaveLength(120);
+    expect(new Set(seen).size).toBe(120);
+  });
+
+  it("survives server errors in the middle of a run", async () => {
+    tms.queueFaults("500_before", "drop_before_apply");
+    const seen: string[] = [];
+    for await (const p of client().iterateNdr({ perPage: 40 })) seen.push(...p.items.map((i) => i.awb));
+    expect(new Set(seen).size).toBe(120);
+  });
+
+  it("can resume from a later page", async () => {
+    const seen: string[] = [];
+    for await (const p of client().iterateNdr({ perPage: 50, startPage: 3 })) seen.push(...p.items.map((i) => i.awb));
+    expect(seen).toHaveLength(20);
+  });
+});
