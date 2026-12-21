@@ -1,0 +1,32 @@
+import { z } from "zod";
+
+const bool = z
+  .string()
+  .optional()
+  .transform((v) => v === "1" || v === "true");
+
+const schema = z.object({
+  PORT: z.coerce.number().default(8080),
+  LOG_LEVEL: z.string().default("info"),
+  DATABASE_URL: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_MODEL_PRIMARY: z.string().default("gpt-6-luna"),
+  OPENAI_MODEL_ESCALATION: z.string().default("gpt-6.1-terra"),
+  TMS_BASE_URL: z.string().default("https://d2fx6o52qv8n2b.cloudfront.net"),
+  TMS_API_KEY: z.string().optional(),
+  TMS_RATE_PER_MIN: z.coerce.number().default(26),
+  EVAL_HOOKS: bool,
+  REMINDER_DELAY_MIN: z.coerce.number().default(120),
+  SEND_WINDOW_START: z.string().default("07:00"),
+  SEND_WINDOW_END: z.string().default("21:00"),
+  CONSOLE_PASSWORD: z.string().optional(),
+  POLL_INTERVAL_SEC: z.coerce.number().default(60),
+});
+
+export type Config = z.infer<typeof schema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  return schema.parse(env);
+}
+
+export const config = loadConfig();
