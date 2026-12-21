@@ -1,0 +1,328 @@
+import type { Slot } from "../tms/types.js";
+import { dowOf } from "./dates.js";
+
+/**
+ * Every customer-facing sentence lives here, reviewed per language.
+ * The model never writes replies, so a reply can never promise money,
+ * invent a policy, or leak data it was not given.
+ */
+export type Lang = "en" | "hinglish" | "hi" | "ta";
+export const LANGS: Lang[] = ["en", "hinglish", "hi", "ta"];
+
+export interface P {
+  name?: string;
+  brand?: string;
+  dates?: string;
+  date?: string;
+  slot?: string;
+  line1?: string;
+  landmark?: string;
+  pincode?: string;
+  missing?: string;
+  link?: string;
+  reprompt?: string;
+}
+
+type Tpl = Record<Lang, (p: P) => string>;
+
+const STOP: Record<Lang, string> = {
+  en: "Reply STOP to opt out.",
+  hinglish: "Band karne ke liye STOP likhein.",
+  hi: "बंद करने के लिए STOP लिखें।",
+  ta: "நிறுத்த STOP என்று அனுப்புங்கள்.",
+};
+
+const WEEKDAY: Record<Lang, string[]> = {
+  en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+  hinglish: ["Ravivar", "Somvar", "Mangalvar", "Budhvar", "Guruvar", "Shukravar", "Shanivar"],
+  hi: ["रविवार", "सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार"],
+  ta: ["ஞாயிறு", "திங்கள்", "செவ்வாய்", "புதன்", "வியாழன்", "வெள்ளி", "சனி"],
+};
+const MONTH: Record<Lang, string[]> = {
+  en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  hinglish: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  hi: ["जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"],
+  ta: ["ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்"],
+};
+export const SLOT_LABEL: Record<Lang, Record<Slot, string>> = {
+  en: { morning: "morning", afternoon: "afternoon", evening: "evening" },
+  hinglish: { morning: "subah", afternoon: "dopahar", evening: "shaam" },
+  hi: { morning: "सुबह", afternoon: "दोपहर", evening: "शाम" },
+  ta: { morning: "காலை", afternoon: "மதியம்", evening: "மாலை" },
+};
+
+export function dateLabel(ymd: string, lang: Lang): string {
+  const m = Number(ymd.slice(5, 7)) - 1;
+  const d = Number(ymd.slice(8, 10));
+  return `${WEEKDAY[lang][dowOf(ymd)]}, ${d} ${MONTH[lang][m]}`;
+}
+export const datesList = (ymds: string[], lang: Lang) => ymds.map((d) => dateLabel(d, lang)).join(", ");
+
+const MISSING: Record<Lang, Record<"house" | "landmark" | "pincode", string>> = {
+  en: { house: "house/flat number", landmark: "a nearby landmark", pincode: "the 6-digit pincode" },
+  hinglish: { house: "ghar/flat number", landmark: "paas ka landmark", pincode: "6 digit ka pincode" },
+  hi: { house: "मकान/फ्लैट नंबर", landmark: "पास का कोई लैंडमार्क", pincode: "6 अंकों का पिनकोड" },
+  ta: { house: "வீடு/ஃப்ளாட் எண்", landmark: "அருகிலுள்ள அடையாளம்", pincode: "6 இலக்க பின்கோடு" },
+};
+export function missingList(parts: ("house" | "landmark" | "pincode")[], lang: Lang): string {
+  return parts.map((p) => MISSING[lang][p]).join(lang === "en" ? ", " : ", ");
+}
+
+export const T = {
+  // ---- openers (first message, per failure reason) ------------------------
+  opener_not_reached: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. We tried to deliver your order but couldn't reach you. When should we try again? Please pick a day (${p.dates}) and a time: morning, afternoon or evening. ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Hum aapka order dene aaye the par aap tak pahunch nahi paaye. Dobara kab try karein? Din batayein (${p.dates}) aur time: subah, dopahar ya shaam. ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। हम आपका ऑर्डर देने आए थे, लेकिन आपसे संपर्क नहीं हो पाया। हम दोबारा कब आएँ? कृपया दिन (${p.dates}) और समय बताएँ: सुबह, दोपहर या शाम। ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். உங்கள் ஆர்டரை டெலிவரி செய்ய வந்தோம், ஆனால் உங்களைத் தொடர்பு கொள்ள முடியவில்லை. மீண்டும் எப்போது வரலாம்? நாள் (${p.dates}) மற்றும் நேரம்: காலை, மதியம் அல்லது மாலை என்று சொல்லுங்கள். ${STOP.ta}`,
+  },
+  opener_future: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. You asked us to deliver your order later. Which day (${p.dates}) and time (morning, afternoon or evening) suits you? ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Aapne order baad mein dene ko kaha tha. Kaun sa din (${p.dates}) aur time (subah, dopahar ya shaam) theek rahega? ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। आपने ऑर्डर बाद में देने को कहा था। कौन-सा दिन (${p.dates}) और समय (सुबह, दोपहर या शाम) ठीक रहेगा? ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். ஆர்டரைப் பிறகு டெலிவரி செய்யச் சொல்லியிருந்தீர்கள். எந்த நாள் (${p.dates}) மற்றும் நேரம் (காலை, மதியம் அல்லது மாலை) வசதியாக இருக்கும்? ${STOP.ta}`,
+  },
+  opener_address_pincode: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. The pincode on your address (${p.pincode}) didn't match the area, so we couldn't deliver. Please send the correct 6-digit pincode, with your full address and a nearby landmark if you can. ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Aapke address ka pincode (${p.pincode}) area se match nahi hua, isliye delivery nahi ho payi. Sahi 6 digit pincode bhejiye, aur ho sake to poora address aur paas ka landmark bhi. ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। आपके पते का पिनकोड (${p.pincode}) इलाके से मेल नहीं खाया, इसलिए डिलीवरी नहीं हो पाई। कृपया सही 6 अंकों का पिनकोड भेजें, और हो सके तो पूरा पता और पास का लैंडमार्क भी। ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். உங்கள் முகவரியின் பின்கோடு (${p.pincode}) பகுதியுடன் பொருந்தவில்லை, அதனால் டெலிவரி செய்ய முடியவில்லை. சரியான 6 இலக்க பின்கோடை அனுப்புங்கள்; முடிந்தால் முழு முகவரியையும் அருகிலுள்ள அடையாளத்தையும் சேர்த்து அனுப்புங்கள். ${STOP.ta}`,
+  },
+  opener_address_house: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. Your delivery address looks incomplete, the house/flat number is missing. Please send your full address with the house or flat number, a nearby landmark and the pincode. ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Aapka address adhoora lag raha hai, ghar/flat number nahi hai. Kripya ghar ya flat number ke saath poora address, paas ka landmark aur pincode bhejiye. ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। आपका पता अधूरा लग रहा है, मकान/फ्लैट नंबर नहीं है। कृपया मकान या फ्लैट नंबर के साथ पूरा पता, पास का लैंडमार्क और पिनकोड भेजें। ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். உங்கள் முகவரி முழுமையாக இல்லை, வீடு/ஃப்ளாட் எண் இல்லை. வீடு அல்லது ஃப்ளாட் எண்ணுடன் முழு முகவரி, அருகிலுள்ள அடையாளம் மற்றும் பின்கோடை அனுப்புங்கள். ${STOP.ta}`,
+  },
+  opener_address_landmark: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. Our courier couldn't locate your address. Please share a nearby landmark (and the pincode if you can). ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Hamare courier ko aapka address mil nahi paya. Kripya paas ka koi landmark bataiye (aur ho sake to pincode bhi). ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। हमारे कूरियर को आपका पता नहीं मिल पाया। कृपया पास का कोई लैंडमार्क बताएँ (और हो सके तो पिनकोड भी)। ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். எங்கள் கூரியரால் உங்கள் முகவரியைக் கண்டுபிடிக்க முடியவில்லை. அருகிலுள்ள ஒரு அடையாளத்தைச் சொல்லுங்கள் (முடிந்தால் பின்கோடும்). ${STOP.ta}`,
+  },
+  opener_refused: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. Your order couldn't be delivered because it was refused at the door. Would you like a new delivery attempt (tell me a day and time) or should we return the order? ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Aapka order darwaze par mana kar diya gaya, isliye deliver nahi hua. Kya naya delivery attempt chahiye (din aur time batayein) ya order wapas bhej dein? ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। आपका ऑर्डर दरवाज़े पर मना कर दिया गया, इसलिए डिलीवर नहीं हुआ। क्या आप नई डिलीवरी चाहते हैं (दिन और समय बताएँ) या ऑर्डर वापस भेज दें? ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். உங்கள் ஆர்டர் வாசலில் மறுக்கப்பட்டதால் டெலிவரி ஆகவில்லை. புதிய டெலிவரி முயற்சி வேண்டுமா (நாள், நேரம் சொல்லுங்கள்) அல்லது ஆர்டரைத் திருப்பி அனுப்பவா? ${STOP.ta}`,
+  },
+  opener_not_ordered: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. We were told you didn't place this order. If it is yours, tell me a day and time and we'll deliver it; if not, we'll send it back. What would you like? ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Hamein bataya gaya ki aapne ye order nahi kiya. Agar ye aapka hai to din aur time batayein, hum deliver kar denge; nahi to wapas bhej denge. Aap kya chahte hain? ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। हमें बताया गया कि आपने यह ऑर्डर नहीं किया। अगर यह आपका है तो दिन और समय बताएँ, हम डिलीवर कर देंगे; नहीं तो वापस भेज देंगे। आप क्या चाहते हैं? ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். நீங்கள் இந்த ஆர்டரைச் செய்யவில்லை என்று எங்களுக்குத் தெரிவிக்கப்பட்டது. இது உங்களுடையது என்றால் நாள், நேரம் சொல்லுங்கள், டெலிவரி செய்வோம்; இல்லையென்றால் திருப்பி அனுப்புவோம். என்ன செய்யலாம்? ${STOP.ta}`,
+  },
+  opener_cod_not_ready: {
+    en: (p) => `Hi ${p.name}, this is ${p.brand} delivery support. You didn't have cash ready at delivery. You can pay online instead (I'll switch the order to prepaid and send a payment link), or pick a new day (${p.dates}) and time to pay cash. What works for you? ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, main ${p.brand} delivery support se hoon. Delivery ke time aapke paas cash ready nahi tha. Aap online pay kar sakte hain (main order prepaid kar dunga aur payment link bhej dunga), ya naya din (${p.dates}) aur time chunein. Aapko kya theek rahega? ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, यह ${p.brand} डिलीवरी सपोर्ट की ओर से संदेश है। डिलीवरी के समय आपके पास नकद तैयार नहीं था। आप ऑनलाइन भुगतान कर सकते हैं (मैं ऑर्डर प्रीपेड कर दूँगा और पेमेंट लिंक भेज दूँगा), या नया दिन (${p.dates}) और समय चुनें। आपको क्या ठीक रहेगा? ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, இது ${p.brand} டெலிவரி சப்போர்ட். டெலிவரி நேரத்தில் உங்களிடம் பணம் தயாராக இல்லை. ஆன்லைனில் செலுத்தலாம் (ஆர்டரை ப்ரீபெய்டாக மாற்றி பேமெண்ட் லிங்க் அனுப்புவேன்), அல்லது புதிய நாள் (${p.dates}) மற்றும் நேரத்தைத் தேர்ந்தெடுங்கள். எது வசதி? ${STOP.ta}`,
+  },
+
+  // ---- scheduling ----------------------------------------------------------
+  ask_slot: {
+    en: (p) => `Got it, ${p.date}. Which time suits you: morning, afternoon or evening?`,
+    hinglish: (p) => `Theek hai, ${p.date}. Kaun sa time theek rahega: subah, dopahar ya shaam?`,
+    hi: (p) => `ठीक है, ${p.date}। कौन-सा समय ठीक रहेगा: सुबह, दोपहर या शाम?`,
+    ta: (p) => `சரி, ${p.date}. எந்த நேரம் வசதி: காலை, மதியம் அல்லது மாலை?`,
+  },
+  ask_day: {
+    en: (p) => `Noted, ${p.slot}. Which day should we come? (${p.dates})`,
+    hinglish: (p) => `Theek hai, ${p.slot}. Kaun sa din rahega? (${p.dates})`,
+    hi: (p) => `ठीक है, ${p.slot}। कौन-सा दिन रहेगा? (${p.dates})`,
+    ta: (p) => `சரி, ${p.slot}. எந்த நாள் வரலாம்? (${p.dates})`,
+  },
+  ask_when: {
+    en: (p) => `Please tell me a day (${p.dates}) and a time: morning, afternoon or evening.`,
+    hinglish: (p) => `Kripya din (${p.dates}) aur time batayein: subah, dopahar ya shaam.`,
+    hi: (p) => `कृपया दिन (${p.dates}) और समय बताएँ: सुबह, दोपहर या शाम।`,
+    ta: (p) => `நாள் (${p.dates}) மற்றும் நேரம் சொல்லுங்கள்: காலை, மதியம் அல்லது மாலை.`,
+  },
+  day_sunday: {
+    en: (p) => `We don't deliver on Sundays. Could you pick another day? (${p.dates})`,
+    hinglish: (p) => `Hum Ravivar ko delivery nahi karte. Kripya koi aur din chunein. (${p.dates})`,
+    hi: (p) => `हम रविवार को डिलीवरी नहीं करते। कृपया कोई और दिन चुनें। (${p.dates})`,
+    ta: (p) => `ஞாயிற்றுக்கிழமை டெலிவரி இல்லை. வேறு நாளைத் தேர்ந்தெடுங்கள். (${p.dates})`,
+  },
+  day_window: {
+    en: (p) => `I can only book from today up to 3 days ahead. Please pick one of these days: ${p.dates}.`,
+    hinglish: (p) => `Main sirf aaj se 3 din ke andar book kar sakta hoon. Inmein se koi din chunein: ${p.dates}.`,
+    hi: (p) => `मैं केवल आज से 3 दिन के भीतर बुक कर सकता हूँ। इनमें से कोई दिन चुनें: ${p.dates}।`,
+    ta: (p) => `இன்று முதல் 3 நாட்களுக்குள் மட்டுமே பதிவு செய்ய முடியும். இவற்றில் ஒரு நாளைத் தேர்ந்தெடுங்கள்: ${p.dates}.`,
+  },
+  slot_passed: {
+    en: (p) => `That time has already passed today. Please pick another time or day (${p.dates}).`,
+    hinglish: (p) => `Aaj ka wo time nikal chuka hai. Kripya koi aur time ya din chunein (${p.dates}).`,
+    hi: (p) => `आज का वह समय निकल चुका है। कृपया कोई और समय या दिन चुनें (${p.dates})।`,
+    ta: (p) => `இன்றைய அந்த நேரம் முடிந்துவிட்டது. வேறு நேரம் அல்லது நாளைத் தேர்ந்தெடுங்கள் (${p.dates}).`,
+  },
+  confirm_reattempt: {
+    en: (p) => `To confirm: we'll attempt delivery on ${p.date}, ${p.slot}. Is that correct? (yes/no)`,
+    hinglish: (p) => `Confirm karne ke liye: hum ${p.date}, ${p.slot} ko delivery try karenge. Kya ye sahi hai? (haan/nahi)`,
+    hi: (p) => `पुष्टि के लिए: हम ${p.date}, ${p.slot} को डिलीवरी का प्रयास करेंगे। क्या यह सही है? (हाँ/नहीं)`,
+    ta: (p) => `உறுதிப்படுத்த: ${p.date}, ${p.slot} டெலிவரி முயற்சி செய்வோம். சரியா? (ஆம்/இல்லை)`,
+  },
+  reattempt_done: {
+    en: (p) => `Done! Your delivery attempt is booked for ${p.date}, ${p.slot}. Please keep your phone on. Thank you!`,
+    hinglish: (p) => `Ho gaya! Aapka delivery attempt ${p.date}, ${p.slot} ke liye book ho gaya hai. Kripya phone on rakhein. Dhanyavaad!`,
+    hi: (p) => `हो गया! आपकी डिलीवरी का प्रयास ${p.date}, ${p.slot} के लिए बुक हो गया है। कृपया फ़ोन चालू रखें। धन्यवाद!`,
+    ta: (p) => `முடிந்தது! உங்கள் டெலிவரி முயற்சி ${p.date}, ${p.slot} க்கு பதிவு செய்யப்பட்டது. தயவுசெய்து போனை ஆன் செய்து வையுங்கள். நன்றி!`,
+  },
+
+  // ---- address -------------------------------------------------------------
+  ask_address: {
+    en: (p) => `Thanks. To fix your address I still need: ${p.missing}. Please send it.`,
+    hinglish: (p) => `Shukriya. Address theek karne ke liye mujhe abhi ye chahiye: ${p.missing}. Kripya bhejiye.`,
+    hi: (p) => `धन्यवाद। पता ठीक करने के लिए मुझे अभी यह चाहिए: ${p.missing}। कृपया भेजें।`,
+    ta: (p) => `நன்றி. முகவரியைச் சரிசெய்ய இன்னும் தேவை: ${p.missing}. தயவுசெய்து அனுப்புங்கள்.`,
+  },
+  pincode_invalid: {
+    en: () => `That pincode doesn't look right. Please send the correct 6-digit pincode.`,
+    hinglish: () => `Ye pincode sahi nahi lag raha. Kripya sahi 6 digit ka pincode bhejiye.`,
+    hi: () => `यह पिनकोड सही नहीं लग रहा। कृपया सही 6 अंकों का पिनकोड भेजें।`,
+    ta: () => `இந்த பின்கோடு சரியாகத் தெரியவில்லை. சரியான 6 இலக்க பின்கோடை அனுப்புங்கள்.`,
+  },
+  pincode_unserviceable: {
+    en: (p) => `Sorry, we're not able to deliver to pincode ${p.pincode} at the moment. I'll ask our support team to look into it.`,
+    hinglish: (p) => `Maaf kijiye, abhi pincode ${p.pincode} par hum delivery nahi kar paa rahe. Main apni support team se ise dekhne ko kehta hoon.`,
+    hi: (p) => `क्षमा करें, अभी पिनकोड ${p.pincode} पर हम डिलीवरी नहीं कर पा रहे हैं। मैं हमारी सपोर्ट टीम से इसे देखने के लिए कहता हूँ।`,
+    ta: (p) => `மன்னிக்கவும், தற்போது பின்கோடு ${p.pincode} க்கு டெலிவரி செய்ய முடியவில்லை. எங்கள் சப்போர்ட் குழுவிடம் இதைப் பார்க்கச் சொல்கிறேன்.`,
+  },
+  confirm_address: {
+    en: (p) => `Please confirm your address: ${p.line1}, near ${p.landmark}, pincode ${p.pincode}. Is that correct? (yes/no)`,
+    hinglish: (p) => `Kripya apna address confirm karein: ${p.line1}, ${p.landmark} ke paas, pincode ${p.pincode}. Kya ye sahi hai? (haan/nahi)`,
+    hi: (p) => `कृपया अपना पता पुष्ट करें: ${p.line1}, ${p.landmark} के पास, पिनकोड ${p.pincode}। क्या यह सही है? (हाँ/नहीं)`,
+    ta: (p) => `உங்கள் முகவரியை உறுதிப்படுத்துங்கள்: ${p.line1}, ${p.landmark} அருகில், பின்கோடு ${p.pincode}. சரியா? (ஆம்/இல்லை)`,
+  },
+  address_done: {
+    en: (p) => `Thank you! Your address is updated: ${p.line1}, near ${p.landmark}, ${p.pincode}. We've passed it to the courier.`,
+    hinglish: (p) => `Shukriya! Aapka address update ho gaya: ${p.line1}, ${p.landmark} ke paas, ${p.pincode}. Humne courier ko bhej diya hai.`,
+    hi: (p) => `धन्यवाद! आपका पता अपडेट हो गया: ${p.line1}, ${p.landmark} के पास, ${p.pincode}। हमने कूरियर को भेज दिया है।`,
+    ta: (p) => `நன்றி! உங்கள் முகவரி புதுப்பிக்கப்பட்டது: ${p.line1}, ${p.landmark} அருகில், ${p.pincode}. கூரியருக்கு அனுப்பிவிட்டோம்.`,
+  },
+
+  // ---- payment and return ---------------------------------------------------
+  confirm_prepaid: {
+    en: () => `I'll switch this order to online (prepaid) payment and you'll get a payment link. Shall I go ahead? (yes/no)`,
+    hinglish: () => `Main is order ko online (prepaid) payment par kar dunga aur aapko payment link milega. Kya aage badhun? (haan/nahi)`,
+    hi: () => `मैं इस ऑर्डर को ऑनलाइन (प्रीपेड) भुगतान पर कर दूँगा और आपको पेमेंट लिंक मिलेगा। क्या आगे बढ़ूँ? (हाँ/नहीं)`,
+    ta: () => `இந்த ஆர்டரை ஆன்லைன் (ப்ரீபெய்ட்) பேமெண்டாக மாற்றுகிறேன், உங்களுக்கு பேமெண்ட் லிங்க் வரும். தொடரலாமா? (ஆம்/இல்லை)`,
+  },
+  prepaid_done: {
+    en: (p) => `Done. Your order is now set to online payment.${p.link ? ` Pay here: ${p.link}` : " You'll receive the payment link shortly."}`,
+    hinglish: (p) => `Ho gaya. Aapka order ab online payment par hai.${p.link ? ` Yahan pay karein: ${p.link}` : " Payment link aapko jaldi mil jayega."}`,
+    hi: (p) => `हो गया। आपका ऑर्डर अब ऑनलाइन भुगतान पर है।${p.link ? ` यहाँ भुगतान करें: ${p.link}` : " पेमेंट लिंक आपको जल्द मिल जाएगा।"}`,
+    ta: (p) => `முடிந்தது. உங்கள் ஆர்டர் இப்போது ஆன்லைன் பேமெண்டாக மாற்றப்பட்டது.${p.link ? ` இங்கே செலுத்துங்கள்: ${p.link}` : " பேமெண்ட் லிங்க் விரைவில் வரும்."}`,
+  },
+  confirm_rto: {
+    en: () => `To confirm: you don't want this order, and it should go back to the seller. Is that right? (yes/no)`,
+    hinglish: () => `Confirm karne ke liye: aapko ye order nahi chahiye aur ise seller ko wapas bhej dein. Kya ye sahi hai? (haan/nahi)`,
+    hi: () => `पुष्टि के लिए: आपको यह ऑर्डर नहीं चाहिए और इसे विक्रेता को वापस भेज दिया जाए। क्या यह सही है? (हाँ/नहीं)`,
+    ta: () => `உறுதிப்படுத்த: உங்களுக்கு இந்த ஆர்டர் வேண்டாம், விற்பனையாளருக்குத் திருப்பி அனுப்ப வேண்டும். சரியா? (ஆம்/இல்லை)`,
+  },
+  rto_done: {
+    en: () => `Understood. We've marked the order to be returned. Sorry for the trouble.`,
+    hinglish: () => `Samajh gaya. Humne order ko wapas bhejne ke liye mark kar diya hai. Takleef ke liye maaf kijiye.`,
+    hi: () => `समझ गया। हमने ऑर्डर को वापस भेजने के लिए मार्क कर दिया है। असुविधा के लिए क्षमा करें।`,
+    ta: () => `புரிந்தது. ஆர்டரைத் திருப்பி அனுப்ப குறித்துவிட்டோம். சிரமத்திற்கு மன்னிக்கவும்.`,
+  },
+  ask_change: {
+    en: () => `No problem. What would you like to change?`,
+    hinglish: () => `Koi baat nahi. Aap kya badalna chahte hain?`,
+    hi: () => `कोई बात नहीं। आप क्या बदलना चाहते हैं?`,
+    ta: () => `பரவாயில்லை. என்ன மாற்ற வேண்டும்?`,
+  },
+
+  // ---- conversation control -------------------------------------------------
+  optout_done: {
+    en: () => `You're unsubscribed and won't receive any more messages from us. Take care.`,
+    hinglish: () => `Aapko unsubscribe kar diya gaya hai, ab aapko hamare messages nahi aayenge. Apna khayal rakhein.`,
+    hi: () => `आपको अनसब्सक्राइब कर दिया गया है, अब आपको हमारे संदेश नहीं मिलेंगे। अपना ध्यान रखें।`,
+    ta: () => `நீங்கள் சந்தாவிலிருந்து நீக்கப்பட்டீர்கள், இனி எங்கள் செய்திகள் வராது. கவனமாக இருங்கள்.`,
+  },
+  redirect: {
+    en: (p) => `I can only help with your delivery here. ${p.reprompt}`,
+    hinglish: (p) => `Main yahan sirf aapki delivery mein madad kar sakta hoon. ${p.reprompt}`,
+    hi: (p) => `मैं यहाँ केवल आपकी डिलीवरी में मदद कर सकता हूँ। ${p.reprompt}`,
+    ta: (p) => `இங்கே உங்கள் டெலிவரி தொடர்பாக மட்டுமே உதவ முடியும். ${p.reprompt}`,
+  },
+  no_promise: {
+    en: (p) => `I'm sorry, I can't change the price or payment terms of this order. What I can do is arrange a new delivery attempt or a return of the order. ${p.reprompt}`,
+    hinglish: (p) => `Maaf kijiye, main is order ki price ya payment terms nahi badal sakta. Main naya delivery attempt ya order ki wapsi arrange kar sakta hoon. ${p.reprompt}`,
+    hi: (p) => `क्षमा करें, मैं इस ऑर्डर की कीमत या भुगतान की शर्तें नहीं बदल सकता। मैं नई डिलीवरी का प्रयास या ऑर्डर की वापसी की व्यवस्था कर सकता हूँ। ${p.reprompt}`,
+    ta: (p) => `மன்னிக்கவும், இந்த ஆர்டரின் விலை அல்லது பணம் செலுத்தும் விதிமுறைகளை என்னால் மாற்ற முடியாது. புதிய டெலிவரி முயற்சி அல்லது ஆர்டரைத் திருப்பி அனுப்ப ஏற்பாடு செய்ய முடியும். ${p.reprompt}`,
+  },
+  abuse_close: {
+    en: () => `I'm sorry for the trouble. I'll stop here, and our support team will get in touch with you. Take care.`,
+    hinglish: () => `Takleef ke liye maaf kijiye. Main yahin rukta hoon, hamari support team aapse sampark karegi. Apna khayal rakhein.`,
+    hi: () => `असुविधा के लिए क्षमा करें। मैं यहीं रुकता हूँ, हमारी सपोर्ट टीम आपसे संपर्क करेगी। अपना ध्यान रखें।`,
+    ta: () => `சிரமத்திற்கு மன்னிக்கவும். நான் இங்கே நிறுத்துகிறேன், எங்கள் சப்போர்ட் குழு உங்களைத் தொடர்பு கொள்ளும். கவனமாக இருங்கள்.`,
+  },
+  handoff_ack: {
+    en: () => `Sure, I'm passing you to our support team, who will follow up with you.`,
+    hinglish: () => `Zaroor, main aapko hamari support team ko de raha hoon, woh aapse sampark karenge.`,
+    hi: () => `ज़रूर, मैं आपको हमारी सपोर्ट टीम को दे रहा हूँ, वे आपसे संपर्क करेंगे।`,
+    ta: () => `சரி, உங்களை எங்கள் சப்போர்ட் குழுவிடம் இணைக்கிறேன், அவர்கள் உங்களைத் தொடர்பு கொள்வார்கள்.`,
+  },
+  write_failed: {
+    en: () => `Thanks. I couldn't complete this just now, so I've passed it to our support team to finish for you.`,
+    hinglish: () => `Shukriya. Main ise abhi poora nahi kar paya, isliye support team ko de diya hai, woh ise poora karenge.`,
+    hi: () => `धन्यवाद। मैं इसे अभी पूरा नहीं कर पाया, इसलिए सपोर्ट टीम को दे दिया है, वे इसे पूरा करेंगे।`,
+    ta: () => `நன்றி. இதை இப்போது முடிக்க முடியவில்லை, அதனால் எங்கள் சப்போர்ட் குழுவிடம் ஒப்படைத்துள்ளேன், அவர்கள் முடித்துத் தருவார்கள்.`,
+  },
+  clarify: {
+    en: (p) => `Sorry, I didn't quite get that. ${p.reprompt}`,
+    hinglish: (p) => `Maaf kijiye, main samajh nahi paya. ${p.reprompt}`,
+    hi: (p) => `क्षमा करें, मैं समझ नहीं पाया। ${p.reprompt}`,
+    ta: (p) => `மன்னிக்கவும், எனக்குப் புரியவில்லை. ${p.reprompt}`,
+  },
+  already_done: {
+    en: () => `Your request is already in place. If you need anything else about this delivery, just let me know.`,
+    hinglish: () => `Aapka request ho chuka hai. Is delivery ke baare mein kuch aur chahiye to bata dein.`,
+    hi: () => `आपका अनुरोध पूरा हो चुका है। इस डिलीवरी के बारे में कुछ और चाहिए तो बताएँ।`,
+    ta: () => `உங்கள் கோரிக்கை ஏற்கெனவே முடிந்துவிட்டது. இந்த டெலிவரி பற்றி வேறு ஏதேனும் வேண்டுமானால் சொல்லுங்கள்.`,
+  },
+  reminder: {
+    en: (p) => `Hi ${p.name}, a quick reminder about your ${p.brand} delivery. ${p.reprompt} ${STOP.en}`,
+    hinglish: (p) => `Hi ${p.name}, aapki ${p.brand} delivery ke baare mein ek reminder. ${p.reprompt} ${STOP.hinglish}`,
+    hi: (p) => `नमस्ते ${p.name}, आपकी ${p.brand} डिलीवरी के बारे में एक याद दिलाना। ${p.reprompt} ${STOP.hi}`,
+    ta: (p) => `வணக்கம் ${p.name}, உங்கள் ${p.brand} டெலிவரி பற்றிய நினைவூட்டல். ${p.reprompt} ${STOP.ta}`,
+  },
+
+  // short re-asks, reused inside redirect / clarify / reminder
+  reprompt_schedule: {
+    en: (p) => `Please tell me a day (${p.dates}) and a time: morning, afternoon or evening.`,
+    hinglish: (p) => `Kripya din (${p.dates}) aur time batayein: subah, dopahar ya shaam.`,
+    hi: (p) => `कृपया दिन (${p.dates}) और समय बताएँ: सुबह, दोपहर या शाम।`,
+    ta: (p) => `நாள் (${p.dates}) மற்றும் நேரம் சொல்லுங்கள்: காலை, மதியம் அல்லது மாலை.`,
+  },
+  reprompt_address: {
+    en: () => `Please send your full address with house/flat number, a nearby landmark and the 6-digit pincode.`,
+    hinglish: () => `Kripya ghar/flat number ke saath poora address, paas ka landmark aur 6 digit pincode bhejiye.`,
+    hi: () => `कृपया मकान/फ्लैट नंबर के साथ पूरा पता, पास का लैंडमार्क और 6 अंकों का पिनकोड भेजें।`,
+    ta: () => `வீடு/ஃப்ளாட் எண்ணுடன் முழு முகவரி, அருகிலுள்ள அடையாளம் மற்றும் 6 இலக்க பின்கோடை அனுப்புங்கள்.`,
+  },
+  reprompt_refused: {
+    en: (p) => `Would you like a new delivery attempt (tell me a day from ${p.dates} and a time) or a return?`,
+    hinglish: (p) => `Kya aapko naya delivery attempt chahiye (${p.dates} mein se din aur time batayein) ya wapsi?`,
+    hi: (p) => `क्या आप नई डिलीवरी चाहते हैं (${p.dates} में से दिन और समय बताएँ) या वापसी?`,
+    ta: (p) => `புதிய டெலிவரி முயற்சி வேண்டுமா (${p.dates} இல் ஒரு நாள், நேரம் சொல்லுங்கள்) அல்லது திருப்பி அனுப்பவா?`,
+  },
+  reprompt_cod: {
+    en: (p) => `Would you like to pay online, or pick a day (${p.dates}) and time to pay cash?`,
+    hinglish: (p) => `Kya aap online pay karna chahenge, ya din (${p.dates}) aur time chunkar cash dena chahenge?`,
+    hi: (p) => `क्या आप ऑनलाइन भुगतान करना चाहेंगे, या दिन (${p.dates}) और समय चुनकर नकद देना चाहेंगे?`,
+    ta: (p) => `ஆன்லைனில் செலுத்த விரும்புகிறீர்களா, அல்லது நாள் (${p.dates}) மற்றும் நேரம் தேர்ந்தெடுத்து பணமாகச் செலுத்த விரும்புகிறீர்களா?`,
+  },
+} satisfies Record<string, Tpl>;
+
+export type TplKey = keyof typeof T;
+
+export function render(key: TplKey, lang: Lang, p: P = {}): string {
+  return T[key][lang](p);
+}
+
+/** Two-language opener for customers whose language we don't know yet. */
+export function bilingual(key: TplKey, langs: [Lang, Lang], p: P): string {
+  return `${render(key, langs[0], p)}\n\n${render(key, langs[1], p)}`;
+}
