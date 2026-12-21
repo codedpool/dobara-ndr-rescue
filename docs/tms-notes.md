@@ -1,0 +1,28 @@
+# TMS sandbox notes
+
+Observed by calling the sandbox directly (27 calls, paced at one every ~2s). Dates are IST, run on 2026-12-21.
+
+## Shapes
+- `POST /v1/sandbox/tenants` -> `201 {tenant_id, api_key, ndr_events: 2000}`
+- `GET /v1/ndr?status=open&page=1&per_page=50` -> `{data:[ndr], page, per_page, total, next_page}`. `closed` is empty for a fresh tenant. `per_page=500` is accepted.
+- ndr item: `ndr_id, awb, brand, reason_code, courier_remark, attempt_no, attempted_at, payment_mode, cod_amount, customer{name, phone, preferred_language}, address{line1, city, pincode}, items[]`
+- `GET /v1/shipments/{awb}` -> `{awb, brand, status, payment_mode, cod_amount, address, next_attempt, opted_out, timeline:[{at, event, detail}]}`
+- Writes return `{awb, status, next_attempt, address, payment_mode, payment_link, opted_out}`
+- Statuses seen: `NDR`, `REATTEMPT_SCHEDULED`, `RTO_CONFIRMED`; payment mode `COD` -> `PREPAID_PENDING` (with `payment_link`).
+- `GET /v1/pincodes/{p}` -> `{pincode, valid, serviceable}`. Malformed gives `valid:false`; a well-formed unknown one (999999) gives `valid:true, serviceable:false`.
+- Errors: `{error:{code, message}}`. Seen: `BAD_DATE` (422, "date must be between <today> and <today+3>"), `BAD_SLOT` (422), `BAD_PINCODE` (422, "pincode must be 6 digits"), `NOT_FOUND` (404), `UNAUTHORIZED` (401).
+
+## Idempotency (the important part)
+- Same `Idempotency-Key` + same payload: replayed, response header `idempotent-replay: true`, state unchanged.
+- Same key + **different** payload: still replays the first result (no 422). A key must therefore encode the payload, or a changed decision is silently dropped.
+- **No key, same write twice: two timeline entries.** That is the double-booking the brief warns about, so every write sends a key.
+- Replay keys are scoped per tenant key; their lifetime is unknown.
+
+## Traps
+- A reattempt is accepted on a shipment that is already `RTO_CONFIRMED` and flips it back to `REATTEMPT_SCHEDULED`. Read state first and never write over a terminal state.
+- The reattempt window is today to today+3 (IST). Sunday rejection is not yet observed because the current window (Mon to Thu) has none; check again on 24 Dec.
+- Address writes do not change `status`.
+
+## Not seen yet
+- No 5xx and no 429 in 27 paced calls, so `Retry-After` format and the failure rate are still unknown. The tests will inject these.
+- Webhook delivery (`POST /v1/webhooks`) is untested; polling is the primary path.
