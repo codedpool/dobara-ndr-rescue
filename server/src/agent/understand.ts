@@ -56,6 +56,14 @@ Fields:
 
 Placeholders like <PHONE_1> or <NAME_1> stand for masked personal details; ignore them.`;
 
+/** Running model spend for this process, in USD. Seeded from the database at startup. */
+let spent = 0;
+export const llmSpend = () => spent;
+export const seedLlmSpend = (usd: number) => {
+  spent = Math.max(0, usd);
+};
+export const overBudget = () => spent >= config.LLM_BUDGET_USD;
+
 let client: OpenAI | null = null;
 const getClient = () => (client ??= new OpenAI({ apiKey: config.OPENAI_API_KEY, timeout: 20_000, maxRetries: 1 }));
 
@@ -159,7 +167,7 @@ export async function understand(text: string, state: DialogueState, opts: { now
   const fast = fastConfirm(text, state);
   if (fast) return { understanding: fast, usage: null, source: "fast" };
 
-  if (!config.OPENAI_API_KEY) return { understanding: heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
+  if (!config.OPENAI_API_KEY || overBudget()) return { understanding: heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
 
   const masked = maskForLlm(text, { names: [state.name] });
   const started = Date.now();
@@ -179,6 +187,7 @@ export async function understand(text: string, state: DialogueState, opts: { now
       const prompt = res.usage?.input_tokens ?? 0;
       const cached = res.usage?.input_tokens_details?.cached_tokens ?? 0;
       const completion = res.usage?.output_tokens ?? 0;
+      spent += costOf(model, prompt, cached, completion);
       const fix = (v: string | null) => {
         const c = cleanField(v);
         return c === null ? null : unmask(c, masked.map);

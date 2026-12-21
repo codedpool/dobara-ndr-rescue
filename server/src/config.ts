@@ -12,6 +12,8 @@ const schema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL_PRIMARY: z.string().default("gpt-6-luna"),
   OPENAI_MODEL_ESCALATION: z.string().default("gpt-6.1-terra"),
+  // hard cap on model spend (USD). The key has $4 in total; the rest is left for graders.
+  LLM_BUDGET_USD: z.coerce.number().default(3),
   TMS_BASE_URL: z.string().default("https://d2fx6o52qv8n2b.cloudfront.net"),
   TMS_API_KEY: z.string().optional(),
   TMS_RATE_PER_MIN: z.coerce.number().default(26),

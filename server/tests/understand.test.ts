@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState } from "../src/agent/dialogue.js";
-import { cleanField, costOf, fastConfirm, heuristicUnderstand } from "../src/agent/understand.js";
+import { cleanField, costOf, fastConfirm, heuristicUnderstand, overBudget, seedLlmSpend, understand } from "../src/agent/understand.js";
 import type { DialogueState } from "../src/agent/types.js";
 
 const NOW = new Date("2026-12-21T04:30:00Z");
@@ -62,5 +62,17 @@ describe("costOf", () => {
   it("prices a call from token counts", () => {
     expect(costOf("gpt-6-luna", 1000, 0, 100)).toBeCloseTo(0.00015, 6);
     expect(costOf("gpt-6-luna", 1000, 1000, 0)).toBeLessThan(costOf("gpt-6-luna", 1000, 0, 0));
+  });
+});
+
+describe("spend cap", () => {
+  it("stops calling the model once the budget is used up and falls back to rules", async () => {
+    seedLlmSpend(1000);
+    expect(overBudget()).toBe(true);
+    const r = await understand("kal subah", { ...confirming(), stage: "collecting", pending: null }, { now: NOW });
+    expect(r.source).toBe("fallback");
+    expect(r.usage).toBeNull();
+    expect(r.understanding.slot).toBe("morning");
+    seedLlmSpend(0);
   });
 });
