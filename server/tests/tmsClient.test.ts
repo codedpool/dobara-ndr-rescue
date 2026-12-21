@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TmsClient, TmsRejectedError, TmsUnavailableError, type TmsEvent } from "../src/tms/client.js";
 import { Priority } from "../src/tms/limiter.js";
+import { verifiers } from "../src/tms/verify.js";
 import { FakeTms } from "./helpers/fakeTms.js";
 
 let tms: FakeTms;
@@ -82,12 +83,38 @@ describe("idempotent writes when the response is lost", () => {
     expect(tms.appliedFor("AWB0005", "reattempt")).toHaveLength(1);
   });
 
-  it("every write carries an idempotency key (a blind retry would otherwise double-book)", async () => {
-    tms.idempotency = false; // a TMS that ignores keys
+  it("a TMS that ignores keys would double-book on a blind retry (why we verify)", async () => {
+    tms.idempotency = false;
     tms.queueFaults("drop_after_apply");
     await client().reattempt("AWB0006", slot, "key-ignored-1");
-    // the client cannot protect us here, which is why write-back verifies state before retrying
     expect(tms.appliedFor("AWB0006", "reattempt")).toHaveLength(2);
+  });
+
+  it("reads the shipment back before retrying, so even a TMS that ignores keys is written once", async () => {
+    tms.idempotency = false;
+    tms.queueFaults("drop_after_apply");
+    const events: TmsEvent[] = [];
+    const out = await client({}, events).reattempt("AWB0013", slot, "key-verify-1", Priority.chat, verifiers.reattempt(slot));
+    expect(out.verified).toBe(true);
+    expect(out.result.status).toBe("REATTEMPT_SCHEDULED");
+    expect(tms.appliedFor("AWB0013", "reattempt")).toHaveLength(1);
+    expect(tms.shipment("AWB0013").timeline.filter((t) => t.event === "REATTEMPT_SCHEDULED")).toHaveLength(1);
+  });
+
+  it("verification also settles a 500 that came after the write applied", async () => {
+    tms.idempotency = false;
+    tms.queueFaults("500_after_apply");
+    const out = await client().rto("AWB0014", "refused", "key-verify-2", Priority.chat, verifiers.rto());
+    expect(out.verified).toBe(true);
+    expect(tms.appliedFor("AWB0014", "rto")).toHaveLength(1);
+  });
+
+  it("if the write really did not land, verification says so and the retry goes through once", async () => {
+    tms.idempotency = false;
+    tms.queueFaults("drop_before_apply");
+    const out = await client().reattempt("AWB0015", slot, "key-verify-3", Priority.chat, verifiers.reattempt(slot));
+    expect(out.verified).toBe(false);
+    expect(tms.appliedFor("AWB0015", "reattempt")).toHaveLength(1);
   });
 
   it("refuses to send a write without a key", async () => {

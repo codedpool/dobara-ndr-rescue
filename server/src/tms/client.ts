@@ -64,13 +64,20 @@ interface RequestOptions {
   body?: unknown;
   idemKey?: string;
   priority?: number;
+  /** For writes: called before a retry that follows an ambiguous failure. Non-null means "already applied". */
+  verify?: () => Promise<unknown | null>;
 }
 
 export interface WriteOutcome {
   result: WriteResult;
   /** True when the TMS said it replayed an earlier identical write. */
   replay: boolean;
+  /** True when a lost response was resolved by reading the shipment back instead of re-sending. */
+  verified: boolean;
 }
+
+/** Decides from a fresh read of the shipment whether the intended write already took effect. */
+export type Verifier = (shipment: Shipment) => boolean;
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
   if (!value) return null;
@@ -163,8 +170,8 @@ export class TmsClient {
 
   // ---- writes (always carry an Idempotency-Key) ---------------------------
 
-  reattempt(awb: string, body: { date: string; slot: Slot; note?: string }, idemKey: string, priority: number = Priority.chat) {
-    return this.write(awb, "reattempt", body, idemKey, priority);
+  reattempt(awb: string, body: { date: string; slot: Slot; note?: string }, idemKey: string, priority: number = Priority.chat, verify?: Verifier) {
+    return this.write(awb, "reattempt", body, idemKey, priority, verify);
   }
 
   address(
@@ -172,37 +179,45 @@ export class TmsClient {
     body: { line1: string; landmark: string; city: string; pincode: string },
     idemKey: string,
     priority: number = Priority.chat,
+    verify?: Verifier,
   ) {
-    return this.write(awb, "address", body, idemKey, priority);
+    return this.write(awb, "address", body, idemKey, priority, verify);
   }
 
-  paymentMode(awb: string, idemKey: string, priority: number = Priority.chat) {
-    return this.write(awb, "payment-mode", { mode: "prepaid" }, idemKey, priority);
+  paymentMode(awb: string, idemKey: string, priority: number = Priority.chat, verify?: Verifier) {
+    return this.write(awb, "payment-mode", { mode: "prepaid" }, idemKey, priority, verify);
   }
 
-  rto(awb: string, reason: string, idemKey: string, priority: number = Priority.chat) {
-    return this.write(awb, "rto", { reason }, idemKey, priority);
+  rto(awb: string, reason: string, idemKey: string, priority: number = Priority.chat, verify?: Verifier) {
+    return this.write(awb, "rto", { reason }, idemKey, priority, verify);
   }
 
-  optOut(awb: string, idemKey: string, priority: number = Priority.chat) {
-    return this.write(awb, "opt-out", {}, idemKey, priority);
+  optOut(awb: string, idemKey: string, priority: number = Priority.chat, verify?: Verifier) {
+    return this.write(awb, "opt-out", {}, idemKey, priority, verify);
   }
 
-  private async write(awb: string, action: string, body: unknown, idemKey: string, priority: number): Promise<WriteOutcome> {
+  private async write(awb: string, action: string, body: unknown, idemKey: string, priority: number, verify?: Verifier): Promise<WriteOutcome> {
     if (!idemKey) throw new Error("writes need an idempotency key");
-    const { data, replay } = await this.request(writeResultSchema, {
+    const verifyFn = verify
+      ? async () => {
+          const s = await this.getShipment(awb, priority);
+          return verify(s) ? shipmentAsResult(s) : null;
+        }
+      : undefined;
+    const { data, replay, verified } = await this.request(writeResultSchema, {
       method: "POST",
       path: `/v1/shipments/${encodeURIComponent(awb)}/${action}`,
       body,
       idemKey,
       priority,
+      verify: verifyFn,
     });
-    return { result: data, replay };
+    return { result: data, replay, verified };
   }
 
   // ---- transport ---------------------------------------------------------
 
-  private async request<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, o: RequestOptions): Promise<{ data: T; replay: boolean }> {
+  private async request<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, o: RequestOptions): Promise<{ data: T; replay: boolean; verified: boolean }> {
     const isWrite = o.method !== "GET";
     let ambiguous = false;
     let lastStatus: number | null = null;
@@ -219,6 +234,8 @@ export class TmsClient {
         lastStatus = null;
         if (attempt === this.maxAttempts) break;
         await this.backoff(o, attempt, lastReason);
+        const seen = await this.checkApplied(o, ambiguous);
+        if (seen) return { data: schema.parse(seen), replay: false, verified: true };
         continue;
       }
 
@@ -227,7 +244,7 @@ export class TmsClient {
         const replay = res.headers.get("idempotent-replay") === "true";
         if (replay) this.onEvent?.({ type: "replay", method: o.method, path: o.path });
         this.onEvent?.({ type: "response", method: o.method, path: o.path, status: res.status, attempts: attempt });
-        return { data: schema.parse(safeJson(res.text)), replay };
+        return { data: schema.parse(safeJson(res.text)), replay, verified: false };
       }
 
       if (res.status === 429) {
@@ -244,6 +261,8 @@ export class TmsClient {
         lastReason = `server error ${res.status}`;
         if (attempt === this.maxAttempts) break;
         await this.backoff(o, attempt, lastReason);
+        const seen = await this.checkApplied(o, ambiguous);
+        if (seen) return { data: schema.parse(seen), replay: false, verified: true };
         continue;
       }
 
@@ -256,6 +275,18 @@ export class TmsClient {
       isWrite && ambiguous,
       lastStatus,
     );
+  }
+
+  /** After an ambiguous write failure, look before re-sending: did it already land? */
+  private async checkApplied(o: RequestOptions, ambiguous: boolean): Promise<unknown | null> {
+    if (!ambiguous || !o.verify) return null;
+    try {
+      const hit = await o.verify();
+      if (hit) this.onEvent?.({ type: "replay", method: o.method, path: o.path });
+      return hit;
+    } catch {
+      return null; // cannot tell: fall back to retrying with the same idempotency key
+    }
   }
 
   private async once(o: RequestOptions): Promise<{ status: number; text: string; headers: Headers }> {
@@ -282,6 +313,18 @@ export class TmsClient {
     this.onEvent?.({ type: "retry", method: o.method, path: o.path, attempt, reason, delayMs });
     await this.sleep(delayMs);
   }
+}
+
+function shipmentAsResult(s: Shipment): Record<string, unknown> {
+  return {
+    awb: s.awb,
+    status: s.status,
+    next_attempt: s.next_attempt ?? null,
+    address: s.address,
+    payment_mode: s.payment_mode,
+    payment_link: (s as { payment_link?: string | null }).payment_link ?? null,
+    opted_out: s.opted_out,
+  };
 }
 
 function toPageNumber(v: number | string | null | undefined): number | null {
