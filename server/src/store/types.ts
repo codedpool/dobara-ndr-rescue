@@ -1,0 +1,154 @@
+import type { DialogueState } from "../agent/types.js";
+
+export type ConvStatus = "active" | "resolved" | "closed" | "opted_out" | "handed_off" | "no_reply";
+export type ConvSource = "poller" | "eval" | "chat";
+
+export interface ConversationRecord {
+  id: string;
+  awb: string;
+  ndrId: string | null;
+  tmsApiKey: string;
+  tmsKeyHash: string;
+  brand: string;
+  reasonCode: string;
+  courierRemark: string | null;
+  customerName: string;
+  customerPhone: string;
+  phoneHash: string;
+  city: string;
+  codAmount: number;
+  attemptNo: number;
+  preferredLanguage: string | null;
+  language: string | null;
+  script: string | null;
+  status: ConvStatus;
+  outcome: string | null;
+  mode: "bot" | "human";
+  humanOwner: string | null;
+  leaseUntil: Date | null;
+  needsHuman: boolean;
+  needsHumanReason: string | null;
+  state: DialogueState;
+  source: ConvSource;
+  reminderDueAt: Date | null;
+  reminderSent: boolean;
+  startedAt: Date;
+  firstContactAt: Date | null;
+  lastMessageAt: Date | null;
+  lastCustomerAt: Date | null;
+  resolvedAt: Date | null;
+  updatedAt: Date;
+}
+
+export type NewConversation = Pick<
+  ConversationRecord,
+  | "awb" | "ndrId" | "tmsApiKey" | "tmsKeyHash" | "brand" | "reasonCode" | "courierRemark" | "customerName" | "customerPhone" | "phoneHash"
+  | "city" | "codAmount" | "attemptNo" | "preferredLanguage" | "state" | "source"
+> & Partial<Pick<ConversationRecord, "status" | "startedAt">>;
+
+export interface MessageRecord {
+  id: number;
+  conversationId: string;
+  role: "customer" | "agent" | "human" | "system";
+  text: string;
+  meta: Record<string, unknown>;
+  createdAt: Date;
+}
+
+export interface TimelineRecord {
+  id: number;
+  awb: string;
+  conversationId: string | null;
+  type: string;
+  detail: Record<string, unknown>;
+  createdAt: Date;
+}
+
+export type WriteStatus = "pending" | "applied" | "rejected" | "unknown";
+
+export interface WriteRecord {
+  id: string;
+  conversationId: string | null;
+  awb: string;
+  action: string;
+  payload: Record<string, unknown>;
+  idemKey: string;
+  status: WriteStatus;
+  attempts: number;
+  response: Record<string, unknown> | null;
+  error: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface LlmCallRecord {
+  conversationId: string | null;
+  purpose: string;
+  model: string;
+  promptTokens: number;
+  cachedTokens: number;
+  completionTokens: number;
+  costUsd: number;
+  latencyMs: number;
+  createdAt?: Date;
+}
+
+export interface ConversationFilter {
+  status?: string;
+  brand?: string;
+  reason?: string;
+  language?: string;
+  outcome?: string;
+  needsHuman?: boolean;
+  mode?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface Store {
+  createConversation(n: NewConversation): Promise<ConversationRecord>;
+  getConversation(id: string): Promise<ConversationRecord | null>;
+  listConversations(f?: ConversationFilter): Promise<ConversationRecord[]>;
+  updateConversation(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
+  dueReminders(now: Date, limit?: number): Promise<ConversationRecord[]>;
+
+  addMessage(m: Pick<MessageRecord, "conversationId" | "role" | "text"> & { meta?: Record<string, unknown> }): Promise<MessageRecord>;
+  listMessages(conversationId: string): Promise<MessageRecord[]>;
+
+  addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }): Promise<void>;
+  listTimeline(awb: string): Promise<TimelineRecord[]>;
+
+  /** Insert-or-get by idempotency key. */
+  insertWrite(w: Pick<WriteRecord, "conversationId" | "awb" | "action" | "payload" | "idemKey">): Promise<{ row: WriteRecord; created: boolean }>;
+  updateWrite(id: string, patch: Partial<Pick<WriteRecord, "status" | "attempts" | "response" | "error">>): Promise<WriteRecord>;
+  listWrites(f?: { awb?: string; status?: WriteStatus }): Promise<WriteRecord[]>;
+
+  isSuppressed(phoneHash: string): Promise<boolean>;
+  suppress(phoneHash: string, awb: string, reason?: string): Promise<void>;
+
+  recordLlmCall(c: LlmCallRecord): Promise<void>;
+  listLlmCalls(): Promise<LlmCallRecord[]>;
+
+  /** Runs fn with exclusive access to one conversation (single process). */
+  withLock<T>(conversationId: string, fn: () => Promise<T>): Promise<T>;
+}
+
+/** Tiny keyed mutex so two messages for one conversation never interleave. */
+export class KeyedMutex {
+  private tails = new Map<string, Promise<unknown>>();
+  async run<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.tails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => (release = r));
+    const tail = prev.then(() => mine);
+    this.tails.set(key, tail);
+    await prev.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.tails.get(key) === tail) this.tails.delete(key);
+    }
+  }
+}

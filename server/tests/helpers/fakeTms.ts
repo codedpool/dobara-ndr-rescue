@@ -60,6 +60,10 @@ export class FakeTms {
     this.faults.push(...f);
   }
 
+  clearFaults() {
+    this.faults = [];
+  }
+
   appliedFor(awb: string, action?: string) {
     return this.applied.filter((w) => w.awb === awb && (!action || w.action === action));
   }

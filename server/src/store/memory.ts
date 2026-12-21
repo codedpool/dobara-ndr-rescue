@@ -1,0 +1,110 @@
+import { randomUUID } from "node:crypto";
+import {
+  KeyedMutex,
+  type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
+} from "./types.js";
+
+/** In-memory store for tests and the eval harness. Same behaviour as Postgres, no network. */
+export class MemoryStore implements Store {
+  convs = new Map<string, ConversationRecord>();
+  msgs: MessageRecord[] = [];
+  timeline: TimelineRecord[] = [];
+  writes: WriteRecord[] = [];
+  llm: LlmCallRecord[] = [];
+  suppressions = new Set<string>();
+  private seq = 1;
+  private mutex = new KeyedMutex();
+
+  async createConversation(n: NewConversation) {
+    const now = new Date();
+    const rec: ConversationRecord = {
+      id: randomUUID(), status: "active", startedAt: now, ...n,
+      language: null, script: null, outcome: null, mode: "bot", humanOwner: null, leaseUntil: null, needsHuman: false, needsHumanReason: null,
+      reminderDueAt: null, reminderSent: false, firstContactAt: null, lastMessageAt: null, lastCustomerAt: null, resolvedAt: null, updatedAt: now,
+    };
+    this.convs.set(rec.id, rec);
+    return { ...rec };
+  }
+  async getConversation(id: string) {
+    const c = this.convs.get(id);
+    return c ? { ...c } : null;
+  }
+  async listConversations(f: ConversationFilter = {}) {
+    let rows = [...this.convs.values()];
+    if (f.status) rows = rows.filter((c) => c.status === f.status);
+    if (f.brand) rows = rows.filter((c) => c.brand === f.brand);
+    if (f.reason) rows = rows.filter((c) => c.reasonCode === f.reason);
+    if (f.language) rows = rows.filter((c) => c.language === f.language);
+    if (f.outcome) rows = rows.filter((c) => c.outcome === f.outcome);
+    if (f.mode) rows = rows.filter((c) => c.mode === f.mode);
+    if (f.needsHuman !== undefined) rows = rows.filter((c) => c.needsHuman === f.needsHuman);
+    if (f.q) rows = rows.filter((c) => (c.awb + c.customerName + c.brand).toLowerCase().includes(f.q!.toLowerCase()));
+    rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    return rows.slice(f.offset ?? 0, (f.offset ?? 0) + (f.limit ?? 200)).map((c) => ({ ...c }));
+  }
+  async updateConversation(id: string, patch: Partial<ConversationRecord>) {
+    const c = this.convs.get(id);
+    if (!c) throw new Error(`no conversation ${id}`);
+    Object.assign(c, patch, { updatedAt: new Date() });
+    return { ...c };
+  }
+  async dueReminders(now: Date, limit = 50) {
+    return [...this.convs.values()]
+      .filter((c) => c.status === "active" && c.mode === "bot" && c.reminderDueAt && c.reminderDueAt <= now)
+      .sort((a, b) => a.reminderDueAt!.getTime() - b.reminderDueAt!.getTime())
+      .slice(0, limit)
+      .map((c) => ({ ...c }));
+  }
+
+  async addMessage(m: Pick<MessageRecord, "conversationId" | "role" | "text"> & { meta?: Record<string, unknown> }) {
+    const rec: MessageRecord = { id: this.seq++, meta: {}, createdAt: new Date(), ...m };
+    this.msgs.push(rec);
+    return rec;
+  }
+  async listMessages(conversationId: string) {
+    return this.msgs.filter((m) => m.conversationId === conversationId);
+  }
+
+  async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {
+    this.timeline.push({ id: this.seq++, awb: e.awb, conversationId: e.conversationId ?? null, type: e.type, detail: e.detail ?? {}, createdAt: new Date() });
+  }
+  async listTimeline(awb: string) {
+    return this.timeline.filter((t) => t.awb === awb);
+  }
+
+  async insertWrite(w: Pick<WriteRecord, "conversationId" | "awb" | "action" | "payload" | "idemKey">) {
+    const existing = this.writes.find((x) => x.idemKey === w.idemKey);
+    if (existing) return { row: { ...existing }, created: false };
+    const now = new Date();
+    const row: WriteRecord = { id: randomUUID(), status: "pending", attempts: 0, response: null, error: null, createdAt: now, updatedAt: now, ...w };
+    this.writes.push(row);
+    return { row: { ...row }, created: true };
+  }
+  async updateWrite(id: string, patch: Partial<Pick<WriteRecord, "status" | "attempts" | "response" | "error">>) {
+    const w = this.writes.find((x) => x.id === id);
+    if (!w) throw new Error(`no write ${id}`);
+    Object.assign(w, patch, { updatedAt: new Date() });
+    return { ...w };
+  }
+  async listWrites(f: { awb?: string; status?: WriteStatus } = {}) {
+    return this.writes.filter((w) => (!f.awb || w.awb === f.awb) && (!f.status || w.status === f.status)).map((w) => ({ ...w }));
+  }
+
+  async isSuppressed(phoneHash: string) {
+    return this.suppressions.has(phoneHash);
+  }
+  async suppress(phoneHash: string) {
+    this.suppressions.add(phoneHash);
+  }
+
+  async recordLlmCall(c: LlmCallRecord) {
+    this.llm.push({ createdAt: new Date(), ...c });
+  }
+  async listLlmCalls() {
+    return [...this.llm];
+  }
+
+  withLock<T>(conversationId: string, fn: () => Promise<T>) {
+    return this.mutex.run(conversationId, fn);
+  }
+}

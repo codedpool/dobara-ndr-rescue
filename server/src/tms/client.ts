@@ -99,6 +99,7 @@ export class TmsClient {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly random: () => number;
   private readonly onEvent?: (e: TmsEvent) => void;
+  private readonly opts: TmsClientOptions;
 
   constructor(opts: TmsClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -112,6 +113,12 @@ export class TmsClient {
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.random = opts.random ?? Math.random;
     this.onEvent = opts.onEvent;
+    this.opts = { ...opts, limiter: this.limiter };
+  }
+
+  /** Same client and the same shared limiter, with a per-call event listener. */
+  withEvents(onEvent: (e: TmsEvent) => void): TmsClient {
+    return new TmsClient({ ...this.opts, onEvent });
   }
 
   // ---- reads -------------------------------------------------------------
