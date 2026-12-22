@@ -23,9 +23,8 @@ const PHRASES: RegExp[] = [
   /\b(messag\w*|msgs?|sms|whatsapp|calls?)\s*(karna\s*|bhejna\s*)?(band|bandh)\b/,
   /\bbhejna\s*(band|bandh)\b/,
   /\b(messag\w*|msgs?|sms|whatsapp)\s*(mat|math)\s*(bhejo|bhejna|karo|karna|kijiye)\b/,
-  /\bmat\s*(bhejo|bhejna)\s*(messag\w*|msgs?)?\b/,
+  /\bmat\s*(bhejo|bhejna)\s*(messag\w*|msgs?)\b/,
   /(मैसेज|संदेश|मेसेज|एसएमएस|व्हाट्सएप|कॉल).{0,12}(बंद|मत)/,
-  /(मत|ना)\s*भेजो/,
   /बंद\s*कर(ो|दो)\s*(ये|यह)?\s*(मैसेज|संदेश)/,
   /(செய்தி|மெசேஜ்|மெசேஜ்கள்|எஸ்எம்எஸ்|அழைப்பு).{0,16}(அனுப்ப\s*வேண்டாம்|நிறுத்து|வேண்டாம்)/,
   /அனுப்பாதீ(ர்கள்|ங்க|ங்கள்)/,
@@ -33,10 +32,18 @@ const PHRASES: RegExp[] = [
   /\bstop\s*pann\w*\b/,
 ];
 
+/**
+ * "Don't send" on its own is ambiguous: "mat bhejo" can mean the messages or the parcel ("kal mat bhejna, parso
+ * aana"). It counts as an opt-out only when nothing in the message is about the delivery.
+ */
+const BARE_DONT_SEND = [/\bmat\s*(bhejo|bhejna)\b/, /(मत|ना)\s*भेज(ो|ना|िए)/];
+const ABOUT_DELIVERY = /\b(kal|aaj|parso|narso|subah|shaam|sham|dopahar|raat|order|parcel|saman|samaan|delivery|courier|abhi|baad|tak|din|ghar|address|pata)\b|कल|आज|परसों|सुबह|शाम|दोपहर|ऑर्डर|पार्सल|सामान|डिलीवरी|घर|पता|बाद/;
+
 export function isOptOut(raw: string): boolean {
   const t = clean(raw).replace(/[.!?,;:।]+$/g, "").trim();
   if (!t) return false;
   if (WHOLE_MESSAGE.has(t)) return true;
+  if (BARE_DONT_SEND.some((re) => re.test(t)) && !ABOUT_DELIVERY.test(t)) return true;
   if (t.split(/\s+/).length <= 5 && /\bstop\b/.test(t) && !/\b(at|the|gate|here|there|me)\b.*\bstop\b|\bstop\b.*\b(at|gate)\b/.test(t)) return true;
   return PHRASES.some((re) => re.test(t));
 }

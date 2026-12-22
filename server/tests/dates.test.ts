@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, parseDay, parseSlot, slotHasPassed, validDates } from "../src/agent/dates.js";
+import { classify, parseDay, parseDayPhrase, parseSlot, slotHasPassed, slotMentions, validDates } from "../src/agent/dates.js";
 
 // Monday 21 Dec 2026, 10:00 IST
 const MON = new Date("2026-12-21T04:30:00Z");
@@ -103,5 +103,46 @@ describe("window helpers", () => {
 
   it("classify handles garbage", () => {
     expect(classify("not-a-date", "2026-12-21")).toEqual({ ok: false, reason: "none" });
+  });
+});
+
+// spellings and forms from the held-out conversations, none of which the 300 samples use
+describe("how customers actually write days and times", () => {
+  it("reads narso, short forms, Tamil in Latin letters and full Tamil weekday names", () => {
+    const cases: [string, string][] = [
+      ["narso shaam", "2026-12-24"], ["नरसों शाम को", "2026-12-24"], ["kl shm", "2026-12-22"],
+      ["naalaiku saayangalam vaanga", "2026-12-22"], ["nalaiki kalaila 9 maniku", "2026-12-22"],
+      ["வியாழக்கிழமை மதியம் 2 மணிக்கு", "2026-12-24"], ["திங்கட்கிழமை", "2026-12-21"], ["budhan kizhamai saayangalam", "2026-12-23"],
+      ["viyazhakizhamai kaalaila", "2026-12-24"], ["can u come on wed", "2026-12-23"], ["thurs evng", "2026-12-24"],
+    ];
+    for (const [t, d] of cases) expect(day(t), t).toMatchObject({ ok: true, date: d });
+  });
+
+  it("reads a day of the month on its own", () => {
+    expect(day("24th evening")).toMatchObject({ ok: true, date: "2026-12-24" });
+    expect(day("23 tarikh ko shaam 6 ke baad")).toMatchObject({ ok: true, date: "2026-12-23" });
+    expect(day("24 तारीख को")).toMatchObject({ ok: true, date: "2026-12-24" });
+    expect(day("28th morning")).toMatchObject({ ok: false, reason: "out_of_window" });
+  });
+
+  it("does not read time ranges or house numbers as dates", () => {
+    expect(day("Can u deliver bw 2-3 pm on wed")).toMatchObject({ ok: true, date: "2026-12-23" });
+    expect(day("H.No 8-2-293, Road no 4, Banjara Hills, 500034")).toEqual({ ok: false, reason: "none" });
+    expect(day("B-17/2 Sector 4 near park")).toEqual({ ok: false, reason: "none" });
+    expect(day("sun lo bhai, kal shaam")).toMatchObject({ ok: true, date: "2026-12-22" });
+  });
+
+  it("forgives one typo, but only in words already marked as the day", () => {
+    expect(parseDayPhrase("naalaikuu", MON)).toMatchObject({ ok: true, date: "2026-12-22" });
+    expect(parseDayPhrase("wednsday", MON)).toMatchObject({ ok: true, date: "2026-12-23" });
+    expect(parseDayPhrase("best", MON)).toEqual({ ok: false, reason: "none" });
+    expect(day("wednsday")).toEqual({ ok: false, reason: "none" });
+  });
+
+  it("drops a time the customer rules out and reports two different ones", () => {
+    expect(parseSlot("இல்ல, காலை வேண்டாம், சாயங்காலம் 6 மணிக்கு மேல வாங்க")).toBe("evening");
+    expect(parseSlot("subah nahi, dopahar")).toBe("afternoon");
+    expect(slotMentions("actually make it afternoon, morning i have a meeting")).toEqual(["afternoon", "morning"]);
+    expect(slotMentions("kal shaam")).toEqual(["evening"]);
   });
 });

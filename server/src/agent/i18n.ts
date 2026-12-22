@@ -188,6 +188,12 @@ export const T = {
     hi: (p) => `क्षमा करें, अभी पिनकोड ${p.pincode} पर हम डिलीवरी नहीं कर पा रहे हैं। मैं हमारी सपोर्ट टीम से इसे देखने के लिए कहता हूँ।`,
     ta: (p) => `மன்னிக்கவும், தற்போது பின்கோடு ${p.pincode} க்கு டெலிவரி செய்ய முடியவில்லை. எங்கள் சப்போர்ட் குழுவிடம் இதைப் பார்க்கச் சொல்கிறேன்.`,
   },
+  pincode_unserviceable_retry: {
+    en: (p) => `Sorry, we don't deliver to pincode ${p.pincode} yet. If the pincode has a typo, please send the correct one, or send another address near you where someone can take the parcel.`,
+    hinglish: (p) => `Maaf kijiye, pincode ${p.pincode} par abhi hum delivery nahi karte. Agar pincode mein galti hai to sahi pincode bhejiye, ya paas ka koi aur address bhejiye jahan koi parcel le sake.`,
+    hi: (p) => `क्षमा करें, पिनकोड ${p.pincode} पर अभी हम डिलीवरी नहीं करते। अगर पिनकोड में गलती है तो सही पिनकोड भेजें, या पास का कोई और पता भेजें जहाँ कोई पार्सल ले सके।`,
+    ta: (p) => `மன்னிக்கவும், பின்கோடு ${p.pincode} க்கு இப்போது டெலிவரி இல்லை. பின்கோடில் தவறு இருந்தால் சரியானதை அனுப்புங்கள், அல்லது பார்சலை வாங்கக்கூடிய அருகிலுள்ள வேறு முகவரியை அனுப்புங்கள்.`,
+  },
   confirm_address: {
     en: (p) => `Please confirm your address: ${p.line1}, near ${p.landmark}, pincode ${p.pincode}. Is that correct? (yes/no)`,
     hinglish: (p) => `Kripya apna address confirm karein: ${p.line1}, ${p.landmark} ke paas, pincode ${p.pincode}. Kya ye sahi hai? (haan/nahi)`,
@@ -241,10 +247,10 @@ export const T = {
     ta: () => `நீங்கள் சந்தாவிலிருந்து நீக்கப்பட்டீர்கள், இனி எங்கள் செய்திகள் வராது. கவனமாக இருங்கள்.`,
   },
   redirect: {
-    en: (p) => `I can only help with your delivery here. ${p.reprompt}`,
-    hinglish: (p) => `Main yahan sirf aapki delivery mein madad kar sakta hoon. ${p.reprompt}`,
-    hi: (p) => `मैं यहाँ केवल आपकी डिलीवरी में मदद कर सकता हूँ। ${p.reprompt}`,
-    ta: (p) => `இங்கே உங்கள் டெலிவரி தொடர்பாக மட்டுமே உதவ முடியும். ${p.reprompt}`,
+    en: (p) => `I'm an automated assistant and can only help with your delivery here. ${p.reprompt}`,
+    hinglish: (p) => `Main ek automated assistant hoon aur yahan sirf aapki delivery mein madad kar sakta hoon. ${p.reprompt}`,
+    hi: (p) => `मैं एक ऑटोमेटेड असिस्टेंट हूँ और यहाँ केवल आपकी डिलीवरी में मदद कर सकता हूँ। ${p.reprompt}`,
+    ta: (p) => `நான் ஒரு தானியங்கி உதவியாளர், இங்கே உங்கள் டெலிவரி தொடர்பாக மட்டுமே உதவ முடியும். ${p.reprompt}`,
   },
   no_promise: {
     en: (p) => `I'm sorry, I can't change the price or payment terms of this order. What I can do is arrange a new delivery attempt or a return of the order. ${p.reprompt}`,

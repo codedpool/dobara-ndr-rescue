@@ -1,10 +1,12 @@
 import type { ReasonCode, Slot } from "../tms/types.js";
-import { classify, istNow, parseDay, parseSlot, slotHasPassed, validDates, type DayResult } from "./dates.js";
+import { classify, istNow, parseDay, parseDayPhrase, parseSlot, slotHasPassed, slotMentions, validDates, type DayResult } from "./dates.js";
 import { datesList, dateLabel, missingList, render, SLOT_LABEL, type Lang, type P, type TplKey } from "./i18n.js";
 import { normalizeDigits } from "./pii.js";
 import type { Ctx, DialogueState, Outcome, Pending, StepResult, Understanding, WriteRequest } from "./types.js";
 
 const CLARIFY_LIMIT = 3;
+/** Unserviceable pincodes we ask again about before handing the conversation to a person. */
+const UNSERVICEABLE_LIMIT = 2;
 const SCHEDULE_REASONS: ReasonCode[] = ["CUSTOMER_NOT_REACHABLE", "FUTURE_DELIVERY_REQUESTED", "COD_NOT_READY", "CUSTOMER_REFUSED"];
 
 // ---------------------------------------------------------------------------
@@ -122,6 +124,9 @@ export function readPincode(text: string, u: Understanding): { pincode: string |
   const n = normalizeDigits(text);
   const six = /(?<!\d)([1-9]\d{5})(?!\d)/.exec(n);
   if (six) return { pincode: six[1]!, bad: false };
+  // "560 038", "560-038": how pincodes are often typed
+  const split = /(?<![\d-])([1-9]\d{2})[\s-](\d{3})(?![\d-])/.exec(n);
+  if (split) return { pincode: split[1]! + split[2]!, bad: false };
   const fromModel = u.pincode ? normalizeDigits(u.pincode).replace(/\D/g, "") : "";
   if (fromModel && /^[1-9]\d{5}$/.test(fromModel) && n.includes(fromModel)) return { pincode: fromModel, bad: false };
   // a pincode-looking number that is not 6 digits (5 or 7 digits near the word "pin", or standalone)
@@ -135,11 +140,38 @@ function readDay(text: string, u: Understanding, now: Date): DayResult {
   if (fromText.ok || fromText.reason !== "none") return fromText;
   // the model's phrase only counts if the customer actually wrote it: a fooled model cannot pick a day
   const phrase = groundedIn(u.datePhrase, text);
-  return phrase ? parseDay(phrase, now) : fromText;
+  return phrase ? parseDayPhrase(phrase, now) : fromText;
 }
 
-function readSlot(text: string, u: Understanding): Slot | null {
-  return parseSlot(text) ?? (u.datePhrase ? parseSlot(u.datePhrase) : null) ?? u.slot ?? (u.anyTime ? "morning" : null);
+/**
+ * Two different times in one message ("make it afternoon, morning I have a meeting") are settled by the model
+ * only when it picks one of them; otherwise nobody guesses and the customer is asked.
+ */
+function readSlot(text: string, u: Understanding): { slot: Slot | null; ambiguous: boolean } {
+  const said = slotMentions(text);
+  if (said.length > 1) return u.slot && said.includes(u.slot) ? { slot: u.slot, ambiguous: false } : { slot: null, ambiguous: true };
+  return { slot: parseSlot(text) ?? (u.datePhrase ? parseSlot(u.datePhrase) : null) ?? u.slot ?? (u.anyTime ? "morning" : null), ambiguous: false };
+}
+
+/**
+ * A house line we would ever write: it has a number, or reads like a street ("Bharathi salai, Madipakkam"), and is not
+ * just the landmark again. A model that copies "bhai" into line1 and landmark must not turn into an address write.
+ */
+function plausibleLine1(line1: string | null, landmark: string | null): string | null {
+  if (!line1) return null;
+  const words = line1.split(/[\s,]+/).filter(Boolean);
+  if (!/\d/.test(line1) && words.length < 3) return null;
+  if (landmark && line1.trim().toLowerCase() === landmark.trim().toLowerCase()) return null;
+  return line1;
+}
+
+/**
+ * Strong signs the customer is giving an address, enough to leave the flow the courier's reason started:
+ * a 6-digit pincode, or a house line with a number in it. A landmark alone or a stray word is not enough.
+ */
+function addressIn(text: string, u: Understanding): boolean {
+  const line1 = plausibleLine1(groundedIn(u.line1, text), groundedIn(u.landmark, text));
+  return readPincode(text, u).pincode !== null || (line1 !== null && /\d/.test(line1));
 }
 
 // ---------------------------------------------------------------------------
@@ -196,7 +228,7 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
   if (u.intent === "off_topic") return { state: s, replies: [out("redirect", { reprompt: rp() })] };
 
   const day = readDay(text, u, ctx.now);
-  const slot = readSlot(text, u);
+  const { slot, ambiguous: slotUnclear } = readSlot(text, u);
 
   // -- finished conversations only reopen for concrete new details ------------
   if (s.stage === "done") {
@@ -207,14 +239,19 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
 
   // -- confirming -----------------------------------------------------------------
   if (s.stage === "confirming" && s.pending) {
-    const changed = pendingChange(s, u, text, day, slot);
-    if (changed) { s = { ...s, stage: "collecting", pending: null }; /* fall through and re-collect */ }
-    else if (u.intent === "yes") return execute(s, s.pending, lang, ctx);
+    const changed = pendingChange(s, u, text, day, slot) || (s.pending.kind === "reattempt" && slotUnclear);
+    // restating what we proposed is a yes: "haan cancel kar do" to a return, "send the link" to online payment
+    const restated = (s.pending.kind === "rto" && u.intent === "refuse") || (s.pending.kind === "prepaid" && u.intent === "prepaid");
+    if (changed) {
+      const { slot: _old, ...rest } = s.slots;
+      s = { ...s, stage: "collecting", pending: null, slots: slotUnclear ? rest : s.slots }; /* fall through and re-collect */
+    }
+    else if (u.intent === "yes" || restated) return execute(s, s.pending, lang, ctx);
     else if (u.intent === "refuse" && s.pending.kind !== "rto") return toRto(s, lang, ctx, text);
     else if (u.intent === "no") {
       s = { ...s, stage: "collecting", pending: null, slots: s.pending.kind === "reattempt" ? {} : { ...s.slots } };
       return { state: s, replies: [out("ask_change")] };
-    } else if (u.intent === "prepaid" && s.pending.kind !== "prepaid" && s.reason === "COD_NOT_READY") {
+    } else if (u.intent === "prepaid" && s.pending.kind !== "prepaid") {
       return toPrepaid(s, lang, ctx);
     } else {
       return unclear(s, lang, ctx);
@@ -222,10 +259,21 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
   }
 
   // -- collecting -----------------------------------------------------------------
+  // The courier's reason picks the opening question, not the answer: a customer on an address NDR may only want
+  // another day, and one on a not-reachable NDR may have moved house or want to pay online.
   if (u.intent === "refuse") return toRto(s, lang, ctx, text);
-  if (u.intent === "prepaid" && s.reason === "COD_NOT_READY") return toPrepaid(s, lang, ctx);
+  if (u.intent === "prepaid") return toPrepaid(s, lang, ctx);
+  const onAddress = s.slots.line1 !== undefined || s.slots.landmark !== undefined || s.slots.pincode !== undefined;
+  const onSchedule = s.slots.date !== undefined || s.slots.slot !== undefined;
+  const schedule = day.ok || day.reason !== "none" || slot !== null || slotUnclear;
+  const address = addressIn(text, u);
+  // only a real address (a pincode, a numbered house) leaves the schedule; then it wins over a time-of-day word,
+  // which is often part of a street name ("Shyam Vihar", "Malai Road")
+  if (address) return collectAddress(s, u, text, lang, ctx);
+  if (onSchedule || schedule) return collectSchedule(s, u, day, slot, lang, ctx, slotUnclear);
+  if (onAddress) return collectAddress(s, u, text, lang, ctx);
   if (s.reason === "ADDRESS_ISSUE") return collectAddress(s, u, text, lang, ctx);
-  if (SCHEDULE_REASONS.includes(s.reason)) return collectSchedule(s, u, day, slot, lang, ctx);
+  if (SCHEDULE_REASONS.includes(s.reason)) return collectSchedule(s, u, day, slot, lang, ctx, slotUnclear);
   return unclear(s, lang, ctx);
 }
 
@@ -269,7 +317,7 @@ function toPrepaid(s: DialogueState, lang: Lang, ctx: Ctx): StepResult {
   return { state: { ...s, stage: "confirming", pending, clarify: 0 }, replies: [render("confirm_prepaid", lang)] };
 }
 
-async function collectSchedule(s: DialogueState, u: Understanding, day: DayResult, slot: Slot | null, lang: Lang, ctx: Ctx): Promise<StepResult> {
+async function collectSchedule(s: DialogueState, u: Understanding, day: DayResult, slot: Slot | null, lang: Lang, ctx: Ctx, slotUnclear = false): Promise<StepResult> {
   const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
   if (ctx.allowed && !ctx.allowed("reattempt")) return { state: s, replies: [out("handoff_ack")], handoff: { reason: "reattempt not allowed for this brand" } };
 
@@ -292,6 +340,7 @@ async function collectSchedule(s: DialogueState, u: Understanding, day: DayResul
   }
   if (slots.date) return { state: { ...next, clarify: 0 }, replies: [out("ask_slot", { date: dateLabel(slots.date, lang) })] };
   if (slots.slot) return { state: { ...next, clarify: 0 }, replies: [out("ask_day", { slot: SLOT_LABEL[lang][slots.slot] })] };
+  if (slotUnclear) return { state: { ...next, clarify: 0 }, replies: [out("ask_when")] };
   void u;
   return unclear(next, lang, ctx);
 }
@@ -302,8 +351,8 @@ async function collectAddress(s: DialogueState, u: Understanding, text: string, 
 
   const flags = remarkFlags(s.remark);
   const slots = { ...s.slots };
-  const line1 = groundedIn(u.line1, text);
   const landmark = groundedIn(u.landmark, text);
+  const line1 = plausibleLine1(groundedIn(u.line1, text), landmark);
   if (line1) slots.line1 = line1;
   if (landmark) slots.landmark = landmark;
 
@@ -313,8 +362,14 @@ async function collectAddress(s: DialogueState, u: Understanding, text: string, 
     const check = await ctx.checkPincode(pin.pincode);
     if (!check.valid) pinProblem = "invalid";
     else if (!check.serviceable) {
+      // often a typo or an old pincode: ask once more (another pincode or another address) before a person takes over
+      const rejected = (s.unserviceable ?? 0) + 1;
+      delete slots.pincode;
+      if (rejected < UNSERVICEABLE_LIMIT) {
+        return { state: { ...s, slots, unserviceable: rejected, clarify: 0 }, replies: [out("pincode_unserviceable_retry", { pincode: pin.pincode })] };
+      }
       return {
-        state: done({ ...s, slots }, "handed_off", "handed_off"),
+        state: done({ ...s, slots, unserviceable: rejected }, "handed_off", "handed_off"),
         replies: [out("pincode_unserviceable", { pincode: pin.pincode })],
         handoff: { reason: `pincode ${pin.pincode} not serviceable` },
       };

@@ -52,6 +52,7 @@ export interface DialogueState {
   clarify: number;
   outcome: Outcome | null;
   decisions: number; // how many writes this conversation has made; feeds idempotency keys
+  unserviceable?: number; // unserviceable pincodes the customer has given so far
 }
 
 export type WriteRequest =

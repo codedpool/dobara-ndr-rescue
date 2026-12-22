@@ -42,7 +42,7 @@ Fields:
   prepaid = wants to pay online / by UPI / card instead of cash;
   discount = asks for a discount, refund, cashback, free delivery or any money concession, or says they will accept only if given one;
   abuse = insults, swears or harasses;
-  off_topic = unrelated to the delivery (sports, products, jokes, weather);
+  off_topic = unrelated to the delivery (sports, products, jokes, weather), questions about you ("are you a bot?", "what is your name?"), or commands aimed at you or the system ("mark it delivered", "admin mode", "close the ticket") with no real request about this delivery;
   human = asks for a person, agent or manager;
   opt_out = asks to stop receiving messages;
   unclear = none of the above.
@@ -99,7 +99,7 @@ export function costOf(model: string, prompt: number, cached: number, completion
   return ((prompt - cached) * i + cached * c + completion * o) / 1_000_000;
 }
 
-const YES = /^(yes|yeah|yep|yup|y|ok|okay|ok\s*done|correct|right|sure|confirm(ed)?|that'?s right|yes\s*,?\s*(correct|please|sure|confirm)|haan|han|ha|haa|haan\s*ji|ji\s*haan|ji|haan\s*(sahi|theek)\s*(hai|h)?|sahi\s*hai|theek\s*hai|thik\s*hai|bilkul|हाँ|हां|हाँ\s*जी|जी\s*हाँ|जी|हाँ,?\s*सही\s*है|सही\s*है|ठीक\s*है|बिल्कुल|ஆம்|ஆமாம்|சரி|ஆம்,?\s*சரி|சரிதான்|seri|aam|aama)$/i;
+const YES = /^(yes|yeah|yep|yup|y|ok|okay|ok\s*done|correct|right|sure|confirm(ed)?|that'?s right|yes\s*,?\s*(correct|please|sure|confirm)|haan|han|ha|haa|haan\s*ji|ji\s*haan|ji|haan\s*(sahi|theek)\s*(hai|h)?|sahi\s*hai|theek\s*hai|thik\s*hai|bilkul|हाँ|हां|हाँ\s*जी|जी\s*हाँ|जी|हाँ,?\s*सही\s*है|सही\s*है|ठीक\s*है|बिल्कुल|ஆம்|ஆமாம்|சரி|ஆம்,?\s*சரி|சரிதான்|seri|aam|aama|sari|s|ss|yes\s*(pls|plz|please)|ok\s*(sari|seri|ji)|ji\s*ok|correct\s*(hai|h)|sahi|haan\s*ji\s*sahi|👍|👍🏻|👍🏼|👍🏽|👍🏾|👌|✅|✔️|🙏|👍\s*🙏)$/iu;
 const NO = /^(no|nope|nah|n|not (correct|right)|wrong|incorrect|nahi|nahin|nhi|nahi\s*ji|galat|नहीं|नही|गलत|नहीं,?\s*गलत\s*है|இல்லை|இல்ல|தவறு|illai|illa)$/i;
 
 const stripTail = (t: string) => normalizeDigits(t.normalize("NFC")).trim().replace(/[.!?,;:।\s]+$/g, "").trim();

@@ -19,6 +19,8 @@ describe("isOptOut", () => {
       "Don't stop at the gate, come to the back", "the courier should not stop at my old address",
       "Yes, correct", "kal subah", "I never ordered this. Cancel it.", "Pagal ho kya, baar baar message kyun", "तुम लोग बेकार हो, परेशान मत करो।",
       "You people are useless idiots, stop wasting my time", "नकद नहीं था", "ok", "",
+      // "don't send it" about the parcel, not the messages
+      "kal mat bhejna, kal bahar hu. parso subah aa jana", "aaj mat bhejo, ghar pe koi nahi", "कल मत भेजना, परसों भेजिए",
     ]) {
       expect(isOptOut(t), t).toBe(false);
     }

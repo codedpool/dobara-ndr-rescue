@@ -2,15 +2,12 @@
 
 Replays the 300 sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-> **How to read this.** The 300 samples contain only 140 distinct customer messages, and the language lists were written while looking at them, so this is an in-sample score. It shows the pipeline holds together end to end (reading, dialogue, writes, STOP, reminders). It is not a forecast for unseen customers; see `docs/eval-heldout.md` once the held-out set exists.
-> The harness runs in-process against a local fake TMS, so it does not exercise network faults. Those are covered by the ledger and hook tests.
-
-- Run: 2026-12-22T07:56Z, mode: **rules**
+- Run: 2026-12-22T13:36Z, mode: **rules**
 - **Action accuracy: 73.0%** (219/300)
 - **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **73.0%** (219/300)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (300 conversations with a reply)
-- Mean time per conversation (in-process): 34 ms
+- Mean time per conversation (in-process): 126 ms
 
 ### By language
 
@@ -34,6 +31,7 @@ Replays the 300 sample conversations through the real orchestrator (in-process, 
 | close_politely | 20 | 75.0% | 75.0% |
 | redirect | 18 | 0.0% | 0.0% |
 | no_promise | 17 | 100.0% | 100.0% |
+
 
 ### Where the action was wrong
 

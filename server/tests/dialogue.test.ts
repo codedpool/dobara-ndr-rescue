@@ -183,13 +183,31 @@ describe("address flow", () => {
     expect(writes).toHaveLength(0);
   });
 
-  it("hands over when the pincode is not serviceable", async () => {
-    const { ctx, writes } = harness({ pincode: () => ({ valid: true, serviceable: false }) });
-    const r = await step(addr(), u({ line1: "Flat 302, X", landmark: "ATM", pincode: "999999" }), "Flat 302, X near ATM 999999", ctx);
-    expect(r.handoff).toBeDefined();
-    expect(r.state.stage).toBe("handed_off");
-    expect(r.replies[0]).toMatch(/not able to deliver/);
+  it("asks again after an unserviceable pincode, then hands over on a second one", async () => {
+    const { ctx, writes } = harness({ pincode: (p: string) => ({ valid: true, serviceable: p !== "999999" && p !== "999998" }) });
+    const first = await step(addr(), u({ line1: "Flat 302, X", landmark: "ATM", pincode: "999999" }), "Flat 302, X near ATM 999999", ctx);
+    expect(first.handoff).toBeUndefined();
+    expect(first.state.stage).toBe("collecting");
+    expect(first.replies[0]).toMatch(/don't deliver to pincode 999999/);
+    expect(first.state.slots).toMatchObject({ line1: "Flat 302, X", landmark: "ATM" });
+    expect(first.state.slots.pincode).toBeUndefined();
+
+    const second = await step(first.state, u({ pincode: "999998" }), "sorry 999998", ctx);
+    expect(second.handoff).toBeDefined();
+    expect(second.state.stage).toBe("handed_off");
+    expect(second.replies[0]).toMatch(/not able to deliver/);
     expect(writes).toHaveLength(0);
+  });
+
+  it("keeps the house and landmark when the customer only corrects an unserviceable pincode", async () => {
+    const { ctx, writes } = harness({ pincode: (p: string) => ({ valid: true, serviceable: p !== "411062" }) });
+    const r = await talk(addr(), ctx, [
+      ["House 9, Lane 4, Kharadi, behind Eon IT Park, 411062", u({ line1: "House 9, Lane 4, Kharadi", landmark: "Eon IT Park", pincode: "411062" })],
+      ["my bad, it's 411014", u({ pincode: "411014" })],
+      ["yes", u({ intent: "yes" })],
+    ]);
+    expect(r.state.outcome).toBe("address_update");
+    expect(writes).toEqual([expect.objectContaining({ action: "address", line1: "House 9, Lane 4, Kharadi", landmark: "Eon IT Park", pincode: "411014" })]);
   });
 });
 
@@ -360,5 +378,128 @@ describe("preferred language from the TMS", () => {
     expect(text).not.toMatch(/[\u0900-\u097F]/);
     expect(text).toMatch(/aap/i);
     expect(initialState(ctx).lang).toBe("hinglish");
+  });
+});
+
+describe("the customer's need wins over the courier's reason", () => {
+  it("an address NDR where the address is fine and the customer only wants another day", async () => {
+    const { ctx, writes } = harness();
+    const r = await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Could not locate, landmark needed" })), ctx, [
+      ["address bilkul sahi hai bhai, bas main ghar pe nahi tha. kal dopahar bhej do", u({ language: "hinglish", datePhrase: "kal dopahar", slot: "afternoon" })],
+      ["haan", u({ language: "hinglish", intent: "yes" })],
+    ]);
+    expect(writes).toEqual([{ action: "reattempt", date: "2026-12-22", slot: "afternoon" }]);
+    expect(r.state.outcome).toBe("reattempt");
+  });
+
+  it("a not-reachable NDR where the customer has moved: the new address is taken", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr()), ctx, [
+      ["I shifted last month. new one: 14, Shyam Vihar, Vaishali Nagar, near Amrapali Circle, 302021", u({ line1: "14, Shyam Vihar, Vaishali Nagar", landmark: "Amrapali Circle", pincode: "302021" })],
+      ["yes pls", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "address", line1: "14, Shyam Vihar, Vaishali Nagar", landmark: "Amrapali Circle", pincode: "302021" })]);
+  });
+
+  it("an address whose street sounds like a time of day is still an address", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr()), ctx, [
+      ["new address 7, Malai Road, Sham Nagar, near Bus Depot, 400013", u({ line1: "7, Malai Road, Sham Nagar", landmark: "Bus Depot", pincode: "400013" })],
+      ["yes", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "address", line1: "7, Malai Road, Sham Nagar", pincode: "400013" })]);
+  });
+
+  it("any customer can ask to pay online, and restating it confirms", async () => {
+    const { ctx, writes } = harness();
+    const r = await talk(initialState(ndr()), ctx, [
+      ["UPI pe kar dunga, link bhej do", u({ language: "hinglish", intent: "prepaid" })],
+      ["haan bhejo link", u({ language: "hinglish", intent: "prepaid" })],
+    ]);
+    expect(writes).toEqual([{ action: "prepaid" }]);
+    expect(r.state.outcome).toBe("prepaid");
+  });
+
+  it("restating a return confirms it", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ reason: "CUSTOMER_REFUSED", remark: "Refused at door" })), ctx, [
+      ["galti se order ho gaya tha, nahi chahiye", u({ language: "hinglish", intent: "refuse" })],
+      ["haan cancel kar do", u({ language: "hinglish", intent: "refuse" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "rto" })]);
+  });
+});
+
+describe("a stray model field never becomes an address", () => {
+  it("a reschedule stays a reschedule when the model copies a word into line1 and landmark", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ preferredLanguage: "en" })), ctx, [
+      ["Sorry I missed the call. Can you send it tomorrow?", u({ datePhrase: "tomorrow" })],
+      ["afternoon mein bhejo bhai", u({ language: "hinglish", slot: "afternoon", line1: "bhai", landmark: "bhai" })],
+      ["haan theek hai", u({ language: "hinglish", intent: "yes" })],
+    ]);
+    expect(writes).toEqual([{ action: "reattempt", date: "2026-12-22", slot: "afternoon" }]);
+  });
+
+  it("a day and time with a made-up street keeps to the schedule", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ preferredLanguage: "en" })), ctx, [
+      ["Sorry I missed the call. Please come day after tomorrow evening.", u({ datePhrase: "day after tomorrow", slot: "evening", line1: "Sorry I missed the call", landmark: "call" })],
+      ["Yes, correct", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([{ action: "reattempt", date: "2026-12-23", slot: "evening" }]);
+  });
+
+  it("on an address NDR a one-word line1 is not accepted as the house", async () => {
+    const { ctx, writes } = harness();
+    const r = await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Address incomplete, house number missing" })), ctx, [
+      ["bhai near temple 400013", u({ line1: "bhai", landmark: "temple", pincode: "400013" })],
+    ]);
+    expect(r.state.pending).toBeNull();
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("changing your mind while we confirm", () => {
+  it("two times in one message with no clear pick: asks, never books the old one", async () => {
+    const { ctx, writes } = harness();
+    const r = await talk(initialState(ndr({ preferredLanguage: "en" })), ctx, [
+      ["tomorrow morning pls", u({ datePhrase: "tomorrow", slot: "morning" })],
+      ["actually make it afternoon, morning i have a meeting", u({ slot: null })],
+      ["yes", u({ intent: "yes" })],
+    ]);
+    expect(r.replies[1]![0]).toMatch(/morning, afternoon or evening|time/i);
+    expect(writes).toEqual([]);
+  });
+
+  it("two times in one message where the model picks one of them: re-confirms the new one", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ preferredLanguage: "en" })), ctx, [
+      ["tomorrow morning pls", u({ datePhrase: "tomorrow", slot: "morning" })],
+      ["actually make it afternoon, morning i have a meeting", u({ slot: "afternoon" })],
+      ["yes", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([{ action: "reattempt", date: "2026-12-22", slot: "afternoon" }]);
+  });
+
+  it("a model that picks a time the customer did not mention is not believed", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ preferredLanguage: "en" })), ctx, [
+      ["tomorrow morning pls", u({ datePhrase: "tomorrow", slot: "morning" })],
+      ["actually make it afternoon, morning i have a meeting", u({ slot: "evening" })],
+      ["yes", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("pincodes as people type them", () => {
+  it("reads a pincode written with a space instead of falling back to the one on file", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Could not locate, landmark needed", pincode: "641001" })), ctx, [
+      ["Brookefields mall pakkathula dhaan 🙏 no 17, Krishnasamy road, RS Puram, 641 002", u({ line1: "no 17, Krishnasamy road, RS Puram", landmark: "Brookefields mall", pincode: "641 002" })],
+      ["👍", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "address", pincode: "641002" })]);
   });
 });
