@@ -23,7 +23,8 @@ export interface AppContext {
 }
 
 export async function buildApp(ctx?: AppContext) {
-  const app = Fastify({ loggerInstance: logger, bodyLimit: 256 * 1024, maxParamLength: 400, trustProxy: ctx?.trustProxy ?? false });
+  // chat links carry a signed token longer than the default 100-character route parameter limit
+  const app = Fastify({ loggerInstance: logger, bodyLimit: 256 * 1024, routerOptions: { maxParamLength: 400 }, trustProxy: ctx?.trustProxy ?? false });
 
   app.get("/api/health", async () => ({ ok: true }));
 
