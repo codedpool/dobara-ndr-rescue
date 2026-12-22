@@ -162,9 +162,22 @@ export interface UnderstandResult {
 function context(state: DialogueState, now: Date): string {
   const t = istNow(now);
   const asked = state.stage === "confirming" && state.pending
-    ? `We just asked the customer to confirm: ${JSON.stringify(state.pending)} (expect yes/no or a correction).`
+    ? `We just asked the customer to confirm ${describePending(state.pending)} (expect yes/no or a correction).`
     : `We are collecting details for: ${state.reason}${state.remark ? ` (courier note: ${state.remark})` : ""}.`;
   return `Today is ${t.ymd} (IST). Valid delivery days: ${validDates(now).join(", ")}.\n${asked}`;
+}
+
+/**
+ * What we are waiting on, for the model. Never the address itself: when the customer only gave a landmark,
+ * the pending address carries the line and pincode the TMS has on file, and those must not leave our systems.
+ */
+function describePending(p: NonNullable<DialogueState["pending"]>): string {
+  switch (p.kind) {
+    case "reattempt": return `a new delivery attempt on ${p.date}, ${p.slot}`;
+    case "address": return "a corrected delivery address (house, landmark and pincode)";
+    case "prepaid": return "switching this order to online payment";
+    case "rto": return "returning the order to the seller";
+  }
 }
 
 /** Below this much time left, a model call is not worth starting: the rules answer instead. */
@@ -173,7 +186,8 @@ const MIN_MODEL_MS = 1_500;
 export async function understand(
   text: string,
   state: DialogueState,
-  opts: { now?: Date; conversationId?: string; deadline?: number } = {},
+  /** names: the customer's full name as the TMS has it, masked in every part (the state only keeps the first name). */
+  opts: { now?: Date; conversationId?: string; deadline?: number; names?: string[] } = {},
 ): Promise<UnderstandResult> {
   const now = opts.now ?? new Date();
 
@@ -185,7 +199,7 @@ export async function understand(
 
   if (!config.OPENAI_API_KEY || overBudget()) return { understanding: heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
 
-  const masked = maskForLlm(text, { names: [state.name] });
+  const masked = maskForLlm(text, { names: [state.name, ...(opts.names ?? [])] });
   const started = Date.now();
   for (const model of [config.OPENAI_MODEL_PRIMARY, config.OPENAI_MODEL_ESCALATION]) {
     const left = (opts.deadline ?? Infinity) - Date.now();

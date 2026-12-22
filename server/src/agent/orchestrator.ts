@@ -196,7 +196,7 @@ export class Orchestrator {
       const turnDeadline = startedMs + budget;
       const llmDeadline = startedMs + budget * (this.deps.llmShare ?? 0.5);
 
-      const { understanding, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline });
+      const { understanding, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline, names: [cur.customerName] });
       if (usage) await this.store.recordLlmCall({ conversationId: cur.id, purpose: "understand", ...usage });
 
       const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));

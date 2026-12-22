@@ -133,7 +133,9 @@ export function readPincode(text: string, u: Understanding): { pincode: string |
 function readDay(text: string, u: Understanding, now: Date): DayResult {
   const fromText = parseDay(text, now);
   if (fromText.ok || fromText.reason !== "none") return fromText;
-  return u.datePhrase ? parseDay(u.datePhrase, now) : fromText;
+  // the model's phrase only counts if the customer actually wrote it: a fooled model cannot pick a day
+  const phrase = groundedIn(u.datePhrase, text);
+  return phrase ? parseDay(phrase, now) : fromText;
 }
 
 function readSlot(text: string, u: Understanding): Slot | null {
