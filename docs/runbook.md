@@ -12,7 +12,7 @@ Edit tables by hand only where a section below says so.
 | | |
 |---|---|
 | Runs as | One Docker container ([Dockerfile](../Dockerfile)): API, workers and the built UI in one Node process |
-| Hosting (planned) | Render web service, Ohio; Neon Postgres, us-east-2 (same region, low latency) |
+| Hosting | Render free web service, Ohio ([render.yaml](../render.yaml)); Neon Postgres, us-east-2 (same region) |
 | Health | `GET /api/health` → `{"ok":true}`; the image has a `HEALTHCHECK` on it; UptimeRobot pings it every 5 minutes |
 | Console | `/console` (password `CONSOLE_PASSWORD`), metrics at `/console/metrics` |
 | Logs | JSON lines (pino) on stdout; phone numbers, emails and other PII are redacted before they are written |
@@ -21,7 +21,10 @@ Edit tables by hand only where a section below says so.
 
 ## Deploy and roll back
 
-1. **Build.** Push to the main branch; Render builds the Dockerfile. To check locally:
+0. **First time only.** In Render, New → Blueprint → this repo. [render.yaml](../render.yaml) creates the
+   service (free, Ohio, Docker, health check on `/api/health`) and asks for the four secrets: `DATABASE_URL`
+   (Neon's pooled URL), `OPENAI_API_KEY`, `TMS_API_KEY`, `CONSOLE_PASSWORD`. `SESSION_SECRET` is generated.
+1. **Build.** Push to the main branch; once CI passes on the commit, Render builds the Dockerfile. To check locally:
    `docker build -t ndr-rescue . && docker run --env-file .env -p 8080:8080 ndr-rescue`.
 2. **Migrate.** Migrations run automatically at startup (`server/drizzle/`). A failed migration stops the boot;
    the old deploy keeps serving.
@@ -128,7 +131,8 @@ curl -X POST "$TMS_BASE_URL/v1/shipments/<awb>/opt-out" -H "Authorization: Beare
 - **Down or slow:** the agent reads messages with its rules (see `docs/eval-*-rules.md` for how well). STOP and
   yes/no never needed the model. Logs show `understanding call failed`.
 - **Budget:** spend is capped at `LLM_BUDGET_USD`. The running total is reloaded from the database at startup, so
-  restarts don't reset it.
+  restarts don't reset it. It only knows spend recorded in this database: calls made from a laptop (evals, local
+  runs) are not in it, which is why [render.yaml](../render.yaml) sets the cap below what the key holds.
   ```sql
   select round(sum(cost_usd)::numeric, 4) as usd, count(*) as calls, round(avg(latency_ms)) as avg_ms from llm_calls;
   ```

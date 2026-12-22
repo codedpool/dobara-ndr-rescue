@@ -1,0 +1,31 @@
+# Render Blueprint: one free Docker web service in Ohio, next to the Neon database (us-east-2).
+# Values marked sync: false are typed into the Render dashboard when the Blueprint is first created.
+services:
+  - type: web
+    name: ndr-rescue
+    runtime: docker
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    # deploy a commit only once CI has passed on it
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: TMS_API_KEY
+        sync: false
+      - key: CONSOLE_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: EVAL_HOOKS
+        value: "1"
+      - key: TRUST_PROXY
+        value: "1"
+      # the cap counts only spend recorded in this database; money spent before deploy is not in it
+      - key: LLM_BUDGET_USD
+        value: "2.5"
