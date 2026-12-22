@@ -154,7 +154,8 @@ export interface Store {
   updateWrite(id: string, patch: Partial<Pick<WriteRecord, "status" | "attempts" | "response" | "error">>): Promise<WriteRecord>;
   listWrites(f?: { awb?: string; status?: WriteStatus }): Promise<WriteRecord[]>;
 
-  isSuppressed(phoneHash: string): Promise<boolean>;
+  /** With `awb`, only a STOP given for that shipment counts; without it, any STOP from this phone does. */
+  isSuppressed(phoneHash: string, awb?: string): Promise<boolean>;
   suppress(phoneHash: string, awb: string, reason?: string): Promise<void>;
 
   recordLlmCall(c: LlmCallRecord): Promise<void>;

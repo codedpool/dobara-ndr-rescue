@@ -56,6 +56,17 @@ export interface TmsClientOptions {
   random?: () => number;
   limiter?: SlidingWindowLimiter;
   onEvent?: (e: TmsEvent) => void;
+  /** Epoch ms. Past it the client stops retrying, and a request still waiting for the rate limiter is never sent. */
+  deadline?: number;
+  nowMs?: () => number;
+}
+
+/** Thrown inside the limiter when a queued request's turn comes after the deadline: nothing was sent. */
+class DeadlineError extends Error {
+  constructor() {
+    super("turn deadline reached");
+    this.name = "DeadlineError";
+  }
 }
 
 interface RequestOptions {
@@ -100,6 +111,8 @@ export class TmsClient {
   private readonly random: () => number;
   private readonly onEvent?: (e: TmsEvent) => void;
   private readonly opts: TmsClientOptions;
+  private readonly deadline: number | undefined;
+  private readonly nowMs: () => number;
 
   constructor(opts: TmsClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -113,7 +126,38 @@ export class TmsClient {
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.random = opts.random ?? Math.random;
     this.onEvent = opts.onEvent;
+    this.deadline = opts.deadline;
+    this.nowMs = opts.nowMs ?? Date.now;
     this.opts = { ...opts, limiter: this.limiter };
+  }
+
+  /** Same client and limiter, bounded by a deadline (epoch ms) for everything it does. */
+  withDeadline(deadline: number): TmsClient {
+    return new TmsClient({ ...this.opts, deadline });
+  }
+
+  private remaining(): number {
+    return this.deadline === undefined ? Infinity : this.deadline - this.nowMs();
+  }
+
+  /** Run one attempt through the limiter, but stop waiting for a slot once the deadline passes. */
+  private scheduled(o: RequestOptions): Promise<{ status: number; text: string; headers: Headers }> {
+    let started = false;
+    const run = this.limiter.schedule(async () => {
+      if (this.remaining() <= 0) throw new DeadlineError(); // our caller has given up: do not send
+      started = true;
+      return this.once(o);
+    }, o.priority ?? Priority.poll);
+    if (this.deadline === undefined) return run;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        if (!started) reject(new DeadlineError()); // still queued; when its turn comes it will not be sent
+      }, Math.max(0, this.remaining()));
+      run.then(
+        (v) => { clearTimeout(t); resolve(v); },
+        (e) => { clearTimeout(t); reject(e); },
+      );
+    });
   }
 
   /** Same client and the same shared limiter, with a per-call event listener. */
@@ -231,10 +275,18 @@ export class TmsClient {
     let lastReason = "unknown";
 
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      if (this.remaining() <= 0) {
+        lastReason = "turn deadline reached";
+        break;
+      }
       let res: { status: number; text: string; headers: Headers };
       try {
-        res = await this.limiter.schedule(() => this.once(o), o.priority ?? Priority.poll);
+        res = await this.scheduled(o);
       } catch (e) {
+        if (e instanceof DeadlineError) {
+          lastReason = e.message; // never sent: nothing new is ambiguous
+          break;
+        }
         // network error or timeout: for a write the request may still have landed
         if (isWrite) ambiguous = true;
         lastReason = e instanceof Error ? e.message : String(e);
@@ -278,7 +330,7 @@ export class TmsClient {
     }
 
     throw new TmsUnavailableError(
-      `${o.method} ${o.path} failed after ${this.maxAttempts} attempts (${lastReason})`,
+      `${o.method} ${o.path} gave up (${lastReason})`,
       isWrite && ambiguous,
       lastStatus,
     );
@@ -304,7 +356,7 @@ export class TmsClient {
       method: o.method,
       headers,
       body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(this.timeoutMs, this.remaining()))),
     });
     return { status: res.status, text: await res.text(), headers: res.headers };
   }
@@ -316,7 +368,7 @@ export class TmsClient {
   }
 
   private async backoff(o: RequestOptions, attempt: number, reason: string): Promise<void> {
-    const delayMs = this.delayFor(attempt);
+    const delayMs = Math.min(this.delayFor(attempt), Math.max(0, this.remaining()));
     this.onEvent?.({ type: "retry", method: o.method, path: o.path, attempt, reason, delayMs });
     await this.sleep(delayMs);
   }

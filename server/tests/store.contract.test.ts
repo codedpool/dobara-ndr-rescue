@@ -83,6 +83,8 @@ function contract(name: string, make: () => Store) {
       await s.suppress(h, "AWB1", "stop");
       await s.suppress(h, "AWB1", "stop"); // idempotent
       expect(await s.isSuppressed(h)).toBe(true);
+      expect(await s.isSuppressed(h, "AWB1")).toBe(true);
+      expect(await s.isSuppressed(h, "AWB2")).toBe(false);
     });
 
     it("finds due reminders only for active bot conversations", async () => {

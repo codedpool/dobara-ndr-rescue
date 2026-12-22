@@ -183,8 +183,9 @@ export class PgStore implements Store {
 
   // ---- suppression ---------------------------------------------------------------
 
-  async isSuppressed(phoneHash: string) {
-    const [row] = await this.db.select({ h: suppressions.phoneHash }).from(suppressions).where(eq(suppressions.phoneHash, phoneHash)).limit(1);
+  async isSuppressed(phoneHash: string, awb?: string) {
+    const where = awb === undefined ? eq(suppressions.phoneHash, phoneHash) : and(eq(suppressions.phoneHash, phoneHash), eq(suppressions.awb, awb));
+    const [row] = await this.db.select({ h: suppressions.phoneHash }).from(suppressions).where(where).limit(1);
     return !!row;
   }
 

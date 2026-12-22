@@ -12,7 +12,7 @@ export class MemoryStore implements Store {
   timeline: TimelineRecord[] = [];
   writes: WriteRecord[] = [];
   llm: LlmCallRecord[] = [];
-  suppressions = new Set<string>();
+  suppressions = new Map<string, Set<string>>();
   private seq = 1;
   private mutex = new KeyedMutex();
 
@@ -132,11 +132,13 @@ export class MemoryStore implements Store {
     return this.writes.filter((w) => (!f.awb || w.awb === f.awb) && (!f.status || w.status === f.status)).map((w) => ({ ...w }));
   }
 
-  async isSuppressed(phoneHash: string) {
-    return this.suppressions.has(phoneHash);
+  async isSuppressed(phoneHash: string, awb?: string) {
+    const awbs = this.suppressions.get(phoneHash);
+    return !!awbs && (awb === undefined || awbs.has(awb));
   }
-  async suppress(phoneHash: string) {
-    this.suppressions.add(phoneHash);
+  async suppress(phoneHash: string, awb: string) {
+    if (!this.suppressions.has(phoneHash)) this.suppressions.set(phoneHash, new Set());
+    this.suppressions.get(phoneHash)!.add(awb);
   }
 
   async recordLlmCall(c: LlmCallRecord) {

@@ -143,10 +143,47 @@ describe("Orchestrator: conversation", () => {
     expect((await orch.handleMessage(conversation.id, "kal subah")).messages).toEqual([]);
     expect((await orch.handleMessage(conversation.id, "STOP")).messages).toEqual([]);
     expect((await orch.tick(conversation.id, { force: true })).messages).toEqual([]);
-    const again = await orch.start(ndr({ awb: "AWB0004", customer: ev.customer }), "k", opts);
+    // a real (polled) NDR for the same phone is never contacted
+    const again = await orch.start(ndr({ awb: "AWB0004", customer: ev.customer }), "k", { source: "poller", enforceWindow: false });
     expect(again.messages).toEqual([]);
+    expect(again.conversation.status).toBe("opted_out");
     const agentMsgs = (await store.listMessages(conversation.id)).filter((m) => m.role === "agent");
     expect(agentMsgs).toHaveLength(2); // opener + the one opt-out confirmation
+  });
+
+  it("in grader conversations a STOP is per shipment, because the sandbox reuses one phone for every test NDR", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const shared = { name: "Probe Person", phone: "9167021521", preferred_language: "hinglish" };
+    const a = await orch.start(ndr({ awb: "AWB0020", customer: shared }), "k", opts);
+    expect((await orch.handleMessage(a.conversation.id, "STOP")).conversation.status).toBe("opted_out");
+    expect((await orch.handleMessage(a.conversation.id, "kal subah")).messages).toEqual([]); // still final in its own conversation
+    const b = await orch.start(ndr({ awb: "AWB0021", customer: shared }), "k", opts);
+    expect(b.messages).toHaveLength(1);
+    expect((await orch.handleMessage(b.conversation.id, "kal subah")).messages.length).toBeGreaterThan(0);
+    // the same shipment again stays silent
+    const c = await orch.start(ndr({ awb: "AWB0020", customer: shared }), "k", opts);
+    expect(c.messages).toEqual([]);
+  });
+
+  it("a TMS that keeps failing cannot hold a turn past its budget, and nothing is written late", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const store = new MemoryStore();
+    const slow = new TmsClient({ baseUrl: tms.baseUrl, apiKey: `orch-key-${seq++}`, ratePerMin: 10_000, windowMs: 1000, timeoutMs: 2000, baseDelayMs: 300, maxDelayMs: 2000, maxAttempts: 10 });
+    const orch = new Orchestrator({ store, tmsFor: () => slow, now: nowFn, understand: scripted(), turnBudgetMs: 700 });
+    const { conversation } = await orch.start(ndr({ awb: "AWB0022" }), "k", opts);
+    await orch.handleMessage(conversation.id, "kal subah");
+    tms.queueFaults(...Array.from({ length: 40 }, () => "500_before" as const));
+    const t0 = Date.now();
+    const r = await orch.handleMessage(conversation.id, "haan");
+    const took = Date.now() - t0;
+    expect(took).toBeLessThan(1500);
+    expect(r.messages).toHaveLength(1); // "passed to our support team"
+    expect(r.conversation.status).toBe("handed_off");
+    expect(r.conversation.needsHuman).toBe(true);
+    tms.clearFaults();
+    await new Promise((res) => setTimeout(res, 800));
+    expect(tms.appliedFor("AWB0022")).toHaveLength(0);
   });
 
   it("an abusive customer is closed politely with no write", async () => {

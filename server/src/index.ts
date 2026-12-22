@@ -27,7 +27,10 @@ if (config.DATABASE_URL) {
 seedLlmSpend(await store.llmSpendTotal());
 
 const tmsFor = createTmsFactory();
-const orch = new Orchestrator({ store, tmsFor, reminderDelayMin: config.REMINDER_DELAY_MIN, window: { start: config.SEND_WINDOW_START, end: config.SEND_WINDOW_END } });
+const orch = new Orchestrator({
+  store, tmsFor, reminderDelayMin: config.REMINDER_DELAY_MIN, window: { start: config.SEND_WINDOW_START, end: config.SEND_WINDOW_END },
+  turnBudgetMs: config.TURN_BUDGET_MS, llmShare: config.LLM_SHARE_OF_TURN,
+});
 
 const keys = [config.TMS_API_KEY, ...(config.TMS_API_KEYS?.split(",") ?? [])].map((k) => k?.trim()).filter((k): k is string => !!k);
 const ingestor = config.POLL_ENABLED && keys.length ? new Ingestor({ store, orch, tmsFor, keys, maxNewPerCycle: config.POLL_MAX_NEW_PER_CYCLE }) : null;

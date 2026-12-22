@@ -31,3 +31,7 @@ Observed by calling the sandbox directly (27 calls, paced at one every ~2s). Dat
 - `GET /v1/ndr?awb=<awb>` filters to that shipment. It returns the NDR whatever the shipment's state (open or already acted on); with `status` omitted it still works. An unknown awb gives `200 {data:[], total:0}`.
 - One transient `500` came back on `GET /v1/ndr?status=open&awb=NOPE123`; the same call a minute later returned an empty list. So 5xx do happen on reads: retry them.
 - `GET /v1/shipments/<unknown>` gives `404 {error:{code:"NOT_FOUND"}}`.
+- Rate limit, seen 22 Dec with a burst of 36 reads: `429 {"error":{"code":"RATE_LIMITED","message":"Too many requests"}}` with `Retry-After: 23` (seconds, the time left in the window). No other rate-limit headers.
+- The same burst also got three `500`s out of 36 (about 8%); one pincode read returned `500 {"error":{"code":"INTERNAL","message":"Upstream timeout"}}`.
+- Reads are fresh: a shipment read 70 ms after a write already shows it (checked 12 writes, no lag seen). Responses go through CloudFront but are never cached (`x-cache: Miss`).
+- `POST /v1/sandbox/ndr {"reason_code","language","customer_name"}` returns a full NDR. `language` is passed through as `preferred_language`, including `"hinglish"`. Every sandbox NDR copies seed row 1 (Wakefit, Mumbai, phone 9167021521) apart from the name, reason and language, so they all share one phone number.

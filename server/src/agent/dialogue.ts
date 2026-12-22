@@ -25,8 +25,15 @@ export interface NdrContext {
 const TAMIL_CITIES = new Set(["chennai", "coimbatore", "madurai", "trichy", "salem"]);
 const ENGLISH_CITIES = new Set(["bengaluru", "bangalore", "hyderabad", "pune"]);
 
+const PREFERRED: Record<string, Lang> = {
+  en: "en", english: "en",
+  hi: "hi", hindi: "hi",
+  hinglish: "hinglish", "hi-latn": "hinglish",
+  ta: "ta", tamil: "ta",
+};
+
 export function preferredToLang(p: string | null | undefined): Lang | null {
-  return p === "en" ? "en" : p === "hi" ? "hi" : p === "ta" ? "ta" : null;
+  return p ? PREFERRED[p.trim().toLowerCase()] ?? null : null;
 }
 
 /** Languages for the opener. Unknown preference falls back to the city's usual language plus English. */

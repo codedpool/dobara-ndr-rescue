@@ -8,6 +8,7 @@ import { TmsRejectedError } from "../tms/client.js";
 import { keyHash } from "../tms/factory.js";
 import { Priority } from "../tms/limiter.js";
 
+const START_BUDGET_MS = 20_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const startBody = z.object({ awb: z.string().trim().min(1).max(64), tms_api_key: z.string().trim().min(1).max(256) });
@@ -43,7 +44,7 @@ export function registerEvalRoutes(app: FastifyInstance<any, any, any, any>, d: 
     try {
       let page;
       try {
-        page = await d.tmsFor(apiKey).listNdr({ awb, priority: Priority.chat });
+        page = await d.tmsFor(apiKey).withDeadline(Date.now() + START_BUDGET_MS).listNdr({ awb, priority: Priority.chat });
       } catch (err) {
         if (err instanceof TmsRejectedError) {
           return reply.code(err.status === 401 || err.status === 403 ? 401 : 404).send({ error: "tms_rejected", message: err.message });

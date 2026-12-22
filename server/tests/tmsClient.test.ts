@@ -179,3 +179,34 @@ describe("pagination", () => {
     expect(seen).toHaveLength(20);
   });
 });
+
+describe("deadline", () => {
+  it("stops retrying at the deadline instead of using every attempt", async () => {
+    const c = client({ baseDelayMs: 400, maxDelayMs: 2000, maxAttempts: 10, random: () => 1 }).withDeadline(Date.now() + 500);
+    tms.queueFaults(...Array.from({ length: 20 }, () => "500_before" as const));
+    const t0 = Date.now();
+    await expect(c.getShipment("AWB0001")).rejects.toBeInstanceOf(TmsUnavailableError);
+    expect(Date.now() - t0).toBeLessThan(900);
+    tms.clearFaults();
+  });
+
+  it("a write still waiting for the rate limiter at the deadline is never sent, not even later", async () => {
+    const base = client({ ratePerMin: 1, windowMs: 1000 });
+    await base.getShipment("AWB0002"); // uses the only slot in this window
+    const before = tms.appliedFor("AWB0002").length;
+    const late = base.withDeadline(Date.now() + 200);
+    const t0 = Date.now();
+    const err = await late.reattempt("AWB0002", slot, "deadline-key-1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TmsUnavailableError);
+    expect((err as TmsUnavailableError).ambiguous).toBe(false); // nothing was sent
+    expect(Date.now() - t0).toBeLessThan(600);
+    await new Promise((r) => setTimeout(r, 1300)); // the queued slot comes up: it must still not be sent
+    expect(tms.appliedFor("AWB0002").length).toBe(before);
+  });
+
+  it("without a deadline nothing changes", async () => {
+    const c = client();
+    tms.queueFaults("500_before", "500_before");
+    await expect(c.getShipment("AWB0003")).resolves.toMatchObject({ awb: "AWB0003" });
+  });
+});

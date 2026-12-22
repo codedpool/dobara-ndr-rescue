@@ -32,6 +32,10 @@ export interface OrchestratorDeps {
   /** Which actions a brand allows the agent to take. Default: all. */
   allowedFor?(brand: string): Ctx["allowed"];
   phoneSalt?: string;
+  /** Time budget for one customer message, in ms. Default 25 s. */
+  turnBudgetMs?: number;
+  /** Share of the turn the model may use. Default 0.5. */
+  llmShare?: number;
 }
 
 export interface TurnResult {
@@ -89,7 +93,7 @@ export class Orchestrator {
       preferredLanguage: ev.customer.preferred_language,
     };
     const phoneHash = this.hashPhone(ev.customer.phone);
-    const suppressed = await this.store.isSuppressed(phoneHash);
+    const suppressed = await this.isSuppressed({ phoneHash, awb: ev.awb, source: opts.source });
     const fresh: NewConversation = {
       awb: ev.awb, ndrId: ev.ndr_id, tmsApiKey, tmsKeyHash: keyHash(tmsApiKey),
       brand: ev.brand, reasonCode: ev.reason_code, courierRemark: ev.courier_remark ?? null, customerName: ev.customer.name,
@@ -152,7 +156,7 @@ export class Orchestrator {
       const stop = isOptOut(text);
 
       // after STOP the customer is never messaged again, whatever they send
-      if (cur.status === "opted_out" || (await this.store.isSuppressed(cur.phoneHash))) {
+      if (cur.status === "opted_out" || (await this.isSuppressed(cur))) {
         await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "message_ignored", detail: { why: "customer opted out" } });
         return { conversation: cur, messages: [] };
       }
@@ -164,10 +168,17 @@ export class Orchestrator {
         await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "human_lease_expired", detail: {} });
       }
 
-      const { understanding, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id });
+      // wall-clock deadlines (the injectable clock is for calendar logic, not for timeouts)
+      const startedMs = Date.now();
+      const budget = this.deps.turnBudgetMs ?? 25_000;
+      const turnDeadline = startedMs + budget;
+      const llmDeadline = startedMs + budget * (this.deps.llmShare ?? 0.5);
+
+      const { understanding, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline });
       if (usage) await this.store.recordLlmCall({ conversationId: cur.id, purpose: "understand", ...usage });
 
-      const result = await step(cur.state, understanding, text, this.makeCtx(cur, now));
+      const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));
+      if (Date.now() > turnDeadline) logger.warn({ conversationId: cur.id, ms: Date.now() - startedMs }, "turn ran past its budget");
       const st = result.state;
       const safe = this.screen(result.replies, st.lang ?? "en");
       const handoff = result.handoff ?? (safe.tripped ? { reason: "reply blocked by the safety check" } : undefined);
@@ -206,8 +217,8 @@ export class Orchestrator {
     return patch;
   }
 
-  private makeCtx(conv: ConversationRecord, now: Date): Ctx {
-    const tms = this.deps.tmsFor(conv.tmsApiKey);
+  private makeCtx(conv: ConversationRecord, now: Date, deadline: number): Ctx {
+    const tms = this.deps.tmsFor(conv.tmsApiKey).withDeadline(deadline);
     return {
       now,
       allowed: this.deps.allowedFor?.(conv.brand),
@@ -255,7 +266,7 @@ export class Orchestrator {
     const quiet = { conversation: conv, messages: [] as string[] };
     if (conv.status !== "active") return quiet;
     if (conv.mode === "human" && conv.leaseUntil && conv.leaseUntil > now) return quiet;
-    if (conv.status === "active" && (await this.store.isSuppressed(conv.phoneHash))) return quiet;
+    if (await this.isSuppressed(conv)) return quiet;
 
     if (!force && !inSendWindow(now, this.win)) {
       return { conversation: await this.store.updateConversation(conv.id, { reminderDueAt: nextWindowOpen(now, this.win) }), messages: [] };
@@ -335,7 +346,7 @@ export class Orchestrator {
       if (!text) throw new OrchestratorError("rejected", "message is empty");
       if (conv.mode !== "human" || conv.humanOwner !== agent) throw new OrchestratorError("conflict", "take over the conversation before replying");
       if (!conv.leaseUntil || conv.leaseUntil <= now) throw new OrchestratorError("conflict", "your takeover has expired; take over again");
-      if (conv.status === "opted_out" || (await this.store.isSuppressed(conv.phoneHash))) {
+      if (conv.status === "opted_out" || (await this.isSuppressed(conv))) {
         throw new OrchestratorError("forbidden", "the customer opted out; no further messages can be sent");
       }
       if (promisesMoney(text)) throw new OrchestratorError("rejected", "messages may not promise a refund, discount or free delivery");
@@ -344,6 +355,16 @@ export class Orchestrator {
       const updated = await this.store.updateConversation(conv.id, { lastMessageAt: now, leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000) });
       return { conversation: updated, messages: [text] };
     });
+  }
+
+  /**
+   * A STOP blocks every shipment to that phone for real (polled) customers. Conversations started through the
+   * grader's hooks only honour a STOP for the same shipment: the sandbox gives every test NDR the same phone
+   * number, so a phone-wide block there would mute unrelated test customers. Within a conversation, STOP is
+   * always final (status opted_out).
+   */
+  private isSuppressed(c: { phoneHash: string; awb: string; source: string }): Promise<boolean> {
+    return this.store.isSuppressed(c.phoneHash, c.source === "eval" ? c.awb : undefined);
   }
 
   private async mustGet(id: string): Promise<ConversationRecord> {

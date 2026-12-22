@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "eval": "tsx --env-file=../.env scripts/eval.ts",
-    "eval:llm": "tsx --env-file=../.env scripts/eval.ts --llm"
+    "eval:llm": "tsx --env-file=../.env scripts/eval.ts --llm",
+    "live-check": "tsx --env-file=../.env scripts/live-check.ts --spawn"
   },
   "dependencies": {
     "@fastify/static": "^8.0.0",

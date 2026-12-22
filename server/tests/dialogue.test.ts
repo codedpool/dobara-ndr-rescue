@@ -347,3 +347,18 @@ describe("opener", () => {
 
 const _i: Intent = "info";
 void _i;
+
+describe("preferred language from the TMS", () => {
+  it("a Hinglish preference gets a Hinglish opener, not the city's Hindi + English", async () => {
+    const { openerLangs, buildOpener, initialState } = await import("../src/agent/dialogue.js");
+    expect(openerLangs({ preferredLanguage: "hinglish", city: "Mumbai" })).toEqual(["hinglish"]);
+    expect(openerLangs({ preferredLanguage: "Hinglish", city: "Chennai" })).toEqual(["hinglish"]);
+    expect(openerLangs({ preferredLanguage: "tamil", city: "Delhi" })).toEqual(["ta"]);
+    expect(openerLangs({ preferredLanguage: "klingon", city: "Chennai" })).toEqual(["ta", "en"]);
+    const ctx = { reason: "CUSTOMER_NOT_REACHABLE" as const, remark: "", brand: "Wakefit", name: "Probe Person", city: "Mumbai", line1: "x", pincode: "400013", preferredLanguage: "hinglish" };
+    const text = buildOpener(ctx, new Date("2026-12-22T05:00:00Z"));
+    expect(text).not.toMatch(/[\u0900-\u097F]/);
+    expect(text).toMatch(/aap/i);
+    expect(initialState(ctx).lang).toBe("hinglish");
+  });
+});

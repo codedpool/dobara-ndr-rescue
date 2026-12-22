@@ -65,7 +65,7 @@ export const seedLlmSpend = (usd: number) => {
 export const overBudget = () => spent >= config.LLM_BUDGET_USD;
 
 let client: OpenAI | null = null;
-const getClient = () => (client ??= new OpenAI({ apiKey: config.OPENAI_API_KEY, timeout: 20_000, maxRetries: 1 }));
+const getClient = () => (client ??= new OpenAI({ apiKey: config.OPENAI_API_KEY, timeout: config.LLM_TIMEOUT_MS, maxRetries: 0 }));
 
 /** The model sometimes fills a nullable string with "null", "." or ":null,". Treat those as empty. */
 export function cleanField(v: string | null | undefined): string | null {
@@ -167,7 +167,14 @@ function context(state: DialogueState, now: Date): string {
   return `Today is ${t.ymd} (IST). Valid delivery days: ${validDates(now).join(", ")}.\n${asked}`;
 }
 
-export async function understand(text: string, state: DialogueState, opts: { now?: Date; conversationId?: string } = {}): Promise<UnderstandResult> {
+/** Below this much time left, a model call is not worth starting: the rules answer instead. */
+const MIN_MODEL_MS = 1_500;
+
+export async function understand(
+  text: string,
+  state: DialogueState,
+  opts: { now?: Date; conversationId?: string; deadline?: number } = {},
+): Promise<UnderstandResult> {
   const now = opts.now ?? new Date();
 
   if (isOptOut(text)) {
@@ -181,6 +188,11 @@ export async function understand(text: string, state: DialogueState, opts: { now
   const masked = maskForLlm(text, { names: [state.name] });
   const started = Date.now();
   for (const model of [config.OPENAI_MODEL_PRIMARY, config.OPENAI_MODEL_ESCALATION]) {
+    const left = (opts.deadline ?? Infinity) - Date.now();
+    if (left < MIN_MODEL_MS) {
+      logger.warn({ model }, "no time left for a model call; using rules");
+      break;
+    }
     try {
       const res = await getClient().responses.parse({
         model,
@@ -190,7 +202,7 @@ export async function understand(text: string, state: DialogueState, opts: { now
           { role: "user", content: `${context(state, now)}\n\nCustomer message:\n"""\n${masked.text}\n"""` },
         ],
         text: { format: zodTextFormat(schema, "understanding") },
-      });
+      }, { timeout: Math.min(config.LLM_TIMEOUT_MS, left), maxRetries: 0 });
       const p = res.output_parsed;
       if (!p) throw new Error("model returned no parsed output");
       const prompt = res.usage?.input_tokens ?? 0;
