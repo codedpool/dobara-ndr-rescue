@@ -89,3 +89,13 @@ describe("reconcileIntent", () => {
     expect(reconcileIntent("kal subah", "info")).toBe("info");
   });
 });
+
+describe("tap-to-answer buttons", () => {
+  it("every button text is read as the answer it stands for, without the model", async () => {
+    const { QUICK_REPLIES } = await import("../src/agent/i18n.js");
+    for (const [yes, no] of Object.values(QUICK_REPLIES)) {
+      expect(fastConfirm(yes, confirming())?.intent, yes).toBe("yes");
+      expect(fastConfirm(no, confirming())?.intent, no).toBe("no");
+    }
+  });
+});

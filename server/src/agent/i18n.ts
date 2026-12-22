@@ -56,6 +56,14 @@ export function dateLabel(ymd: string, lang: Lang): string {
   const d = Number(ymd.slice(8, 10));
   return `${WEEKDAY[lang][dowOf(ymd)]} ${d} ${MONTH[lang][m]}`;
 }
+/** Tap-to-answer buttons shown under a confirmation question: [yes, no]. Both are read without the model. */
+export const QUICK_REPLIES: Record<Lang, [string, string]> = {
+  en: ["Yes, correct", "No, change it"],
+  hinglish: ["Haan, sahi hai", "Nahi, badalna hai"],
+  hi: ["हाँ, सही है", "नहीं, बदलना है"],
+  ta: ["ஆம், சரி", "இல்லை, மாற்றணும்"],
+};
+
 export const datesList = (ymds: string[], lang: Lang) => ymds.map((d) => dateLabel(d, lang)).join(", ");
 
 const MISSING: Record<Lang, Record<"house" | "landmark" | "pincode", string>> = {

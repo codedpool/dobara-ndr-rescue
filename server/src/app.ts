@@ -36,9 +36,17 @@ export async function buildApp(ctx?: AppContext) {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const clientDist = path.resolve(here, "../../client/dist");
   if (fs.existsSync(clientDist)) {
-    await app.register(fastifyStatic, { root: clientDist, wildcard: false });
+    await app.register(fastifyStatic, {
+      root: clientDist, wildcard: false, cacheControl: false,
+      // built files carry a content hash in their name, so a phone can keep them; index.html is always rechecked
+      setHeaders: (res, file) => {
+        const hashed = file.includes(`${path.sep}assets${path.sep}`) || file.includes("/assets/");
+        res.setHeader("cache-control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
+      },
+    });
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith("/api/")) return reply.code(404).send({ error: "not_found" });
+      // a missing file is a 404, never the page: HTML served as a script fails silently
+      if (req.url.startsWith("/api/") || req.url.startsWith("/assets/")) return reply.code(404).send({ error: "not_found" });
       return reply.sendFile("index.html");
     });
   }

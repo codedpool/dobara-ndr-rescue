@@ -242,7 +242,7 @@ only ever use the key's hash.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 240): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 241): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
 - **Conversation evals** ([server/scripts/eval.ts](../server/scripts/eval.ts)) replay scripted conversations

@@ -1,3 +1,4 @@
+import { QUICK_REPLIES } from "../agent/i18n.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -59,6 +60,8 @@ function publicView(c: ConversationRecord, messages: MessageRecord[]) {
       // after STOP we keep the transcript readable but say plainly that nothing more will come
       optedOut: c.status === "opted_out",
     },
+    // while the agent waits for a yes or no, offer both as buttons in the customer's language
+    quickReplies: c.state.stage === "confirming" && c.mode === "bot" && c.status === "active" ? QUICK_REPLIES[c.state.lang ?? "en"] : [],
     messages: messages
       .filter((m) => m.role !== "system")
       .map((m) => ({ id: m.id, from: m.role === "customer" ? "customer" : m.role === "human" ? "support" : "bot", text: m.text, at: m.createdAt })),

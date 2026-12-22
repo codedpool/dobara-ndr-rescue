@@ -100,7 +100,7 @@ export function costOf(model: string, prompt: number, cached: number, completion
 }
 
 const YES = /^(yes|yeah|yep|yup|y|ok|okay|ok\s*done|correct|right|sure|confirm(ed)?|that'?s right|yes\s*,?\s*(correct|please|sure|confirm)|haan|han|ha|haa|haan\s*ji|ji\s*haan|ji|haan\s*(sahi|theek)\s*(hai|h)?|sahi\s*hai|theek\s*hai|thik\s*hai|bilkul|हाँ|हां|हाँ\s*जी|जी\s*हाँ|जी|हाँ,?\s*सही\s*है|सही\s*है|ठीक\s*है|बिल्कुल|ஆம்|ஆமாம்|சரி|ஆம்,?\s*சரி|சரிதான்|seri|aam|aama|sari|s|ss|yes\s*(pls|plz|please)|ok\s*(sari|seri|ji)|ji\s*ok|correct\s*(hai|h)|sahi|haan\s*ji\s*sahi|👍|👍🏻|👍🏼|👍🏽|👍🏾|👌|✅|✔️|🙏|👍\s*🙏)$/iu;
-const NO = /^(no|nope|nah|n|not (correct|right)|wrong|incorrect|nahi|nahin|nhi|nahi\s*ji|galat|नहीं|नही|गलत|नहीं,?\s*गलत\s*है|இல்லை|இல்ல|தவறு|illai|illa)$/i;
+const NO = /^(no|nope|nah|n|not (correct|right)|wrong|incorrect|nahi|nahin|nhi|nahi\s*ji|galat|नहीं|नही|गलत|नहीं,?\s*गलत\s*है|இல்லை|இல்ல|தவறு|illai|illa|no,?\s*change( it)?|nahi,?\s*badal(na|o|iye|ni)?(\s*(hai|h))?|नहीं,?\s*बदल(ना|ें|िए|नी)?(\s*है)?|இல்லை,?\s*மாற்ற(ணும்|வும்|ுங்கள்)?)$/iu;
 
 /** Yes-words that also stack ("s sari", "ok ok", "haan ji theek hai", "ஆமா சரி"). */
 const YES_WORDS = new Set(["yes", "yeah", "yep", "yup", "ok", "okay", "okk", "s", "ss", "sure", "correct", "right", "done", "fine", "haan", "han", "ha", "haa", "ji", "theek", "thik", "sahi", "hai", "h", "bilkul",
