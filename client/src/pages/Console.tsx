@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Logo } from "../components/brand";
+import { Bubble, dayChip } from "../components/chat";
 import { api, ApiError, type ConversationDetail, type ConversationSummary } from "../lib/api";
 import { useLive, useThrottled } from "../lib/live";
 import { Link } from "../lib/router";
@@ -34,14 +36,14 @@ export function ConsoleApp({ path }: { path: string }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <Link className="wordmark" href="/console">Dobara</Link>
+        <Link className="wordmark" href="/console"><Logo size={26} ground="transparent" /><span className="wm-text">Dobara</span></Link>
         <nav className="tabs" aria-label="Console">
           <Link className="tab" href="/console" aria-current={!onMetrics ? "page" : undefined}>Conversations</Link>
           <Link className="tab" href="/console/metrics" aria-current={onMetrics ? "page" : undefined}>Metrics</Link>
         </nav>
         <div className="me">
-          <span>Signed in as {me}</span>
-          <button className="btn btn-quiet" onClick={logout}>Sign out</button>
+          <span className="me-name" title={`Signed in as ${me}`}><span className="me-initial" aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>{me}</span>
+          <button className="btn btn-onink" onClick={logout}>Sign out</button>
         </div>
       </header>
       {onMetrics ? <MetricsPage /> : <Desk me={me} selected={selected} tick={tick} />}
@@ -73,18 +75,25 @@ function Login({ onIn }: { onIn: (name: string) => void }) {
   return (
     <main className="login">
       <form onSubmit={submit}>
-        <h1>Dobara</h1>
-        <p className="hint">Failed deliveries the agent is working on, and the ones that need you.</p>
-        <label className="field">
-          <span>Your name (shown on everything you do)</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required maxLength={40} />
-        </label>
-        <label className="field">
-          <span>Desk password</span>
-          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-        </label>
-        {error && <p className="error" role="alert">{error}</p>}
-        <button className="btn btn-primary" disabled={busy || !name.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+        <div className="login-band">
+          <Logo size={30} ground="#ffffff22" />
+          <div>
+            <h1>Dobara ops desk</h1>
+            <p>Failed deliveries the agent is working on, and the ones that need you.</p>
+          </div>
+        </div>
+        <div className="login-body">
+          <label className="field">
+            <span>Your name, shown on everything you do</span>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required maxLength={40} />
+          </label>
+          <label className="field">
+            <span>Desk password</span>
+            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          </label>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="btn btn-primary" disabled={busy || !name.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+        </div>
       </form>
     </main>
   );
@@ -97,14 +106,41 @@ interface Filters {
   reason: string;
   language: string;
   source: string;
-  needsHuman: boolean;
   q: string;
 }
 
-const NO_FILTERS: Filters = { status: "", reason: "", language: "", source: "", needsHuman: false, q: "" };
+const NO_FILTERS: Filters = { status: "", reason: "", language: "", source: "", q: "" };
+
+/** Where a conversation sits in the queue: what, if anything, it needs from the desk. */
+type Group = "mine" | "needs" | "talking" | "waiting" | "done";
+
+const GROUPS: { key: Group; title: string; note: string }[] = [
+  { key: "mine", title: "With you", note: "The agent stays quiet until you hand these back." },
+  { key: "needs", title: "Needs a person", note: "The agent stopped and asked for help." },
+  { key: "talking", title: "Agent is talking", note: "" },
+  { key: "waiting", title: "Not messaged yet", note: "Held for quiet hours (9 pm to 7 am) or queued." },
+  { key: "done", title: "Finished", note: "" },
+];
+
+/** Reasons are stored lower-case for the trail; shown on their own they start with a capital. */
+const sentence = (s: string | null) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : null);
+
+const leaseLive = (c: Pick<ConversationSummary, "mode" | "leaseUntil">) =>
+  c.mode === "human" && c.leaseUntil !== null && new Date(c.leaseUntil).getTime() > Date.now();
+
+function groupOf(c: ConversationSummary, me: string): Group {
+  if (leaseLive(c) && c.humanOwner === me) return "mine";
+  const finished = c.status === "resolved" || c.status === "closed" || c.status === "opted_out";
+  if (c.needsHuman && !finished) return "needs";
+  if (c.status === "active" && !c.firstContactAt) return "waiting";
+  if (c.status === "active") return "talking";
+  return "done";
+}
 
 function Desk({ me, selected, tick }: { me: string; selected: string | null; tick: number }) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [folded, setFolded] = useState<Set<Group>>(() => new Set());
   const [items, setItems] = useState<ConversationSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [detailVersion, setDetailVersion] = useState(0);
@@ -115,7 +151,6 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
     if (filters.reason) p.set("reason", filters.reason);
     if (filters.language) p.set("language", filters.language);
     if (filters.source) p.set("source", filters.source);
-    if (filters.needsHuman) p.set("needsHuman", "true");
     if (filters.q.trim()) p.set("q", filters.q.trim());
     p.set("limit", "200");
     return p.toString();
@@ -145,56 +180,82 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
   });
 
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setFilters((f) => ({ ...f, [k]: v }));
-  const filtered = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
+  const narrowed = [filters.status, filters.reason, filters.language, filters.source].filter(Boolean).length;
+  const filtered = narrowed > 0 || filters.q.trim() !== "";
+  const toggle = (g: Group) => setFolded((s) => {
+    const n = new Set(s);
+    if (n.has(g)) n.delete(g); else n.add(g);
+    return n;
+  });
 
   return (
     <div className="desk" data-open={selected ? "true" : "false"}>
       <section className="queue" aria-label="Conversations">
         <div className="filters">
-          <input className="input" type="search" placeholder="Search by AWB" value={filters.q} onChange={(e) => set("q", e.target.value)} aria-label="Search by AWB" />
-          <div className="row">
-            <select className="select" value={filters.status} onChange={(e) => set("status", e.target.value)} aria-label="Status">
-              <option value="">Any status</option>
-              {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-            <select className="select" value={filters.reason} onChange={(e) => set("reason", e.target.value)} aria-label="Failure reason">
-              <option value="">Any reason</option>
-              {Object.entries(REASON).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-            <select className="select" value={filters.language} onChange={(e) => set("language", e.target.value)} aria-label="Language">
-              <option value="">Any language</option>
-              {["en", "hi", "hinglish", "ta"].map((k) => <option key={k} value={k}>{label(LANGUAGE, k)}</option>)}
-            </select>
-            <select className="select" value={filters.source} onChange={(e) => set("source", e.target.value)} aria-label="Source">
-              <option value="">All sources</option>
-              {Object.entries(SOURCE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
+          <div className="search-row">
+            <input className="input search" type="search" placeholder="Search name, AWB or brand" value={filters.q} onChange={(e) => set("q", e.target.value)} aria-label="Search by name, AWB or brand" />
+            <button type="button" className="btn filter-toggle" aria-expanded={showFilters} aria-controls="queue-filters" onClick={() => setShowFilters((v) => !v)}>
+              Filters{narrowed > 0 && <span className="count-badge">{narrowed}</span>}
+            </button>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <label className="check">
-              <input type="checkbox" checked={filters.needsHuman} onChange={(e) => set("needsHuman", e.target.checked)} />
-              Needs a person
-            </label>
-            <span className="live-dot" data-on={live} style={{ marginLeft: "auto" }}>{live ? "Live" : "Reconnecting"}</span>
-          </div>
+          {showFilters && (
+            <div className="filter-grid" id="queue-filters">
+              <select className="select" value={filters.status} onChange={(e) => set("status", e.target.value)} aria-label="Status">
+                <option value="">Any status</option>
+                {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <select className="select" value={filters.reason} onChange={(e) => set("reason", e.target.value)} aria-label="Failure reason">
+                <option value="">Any reason</option>
+                {Object.entries(REASON).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <select className="select" value={filters.language} onChange={(e) => set("language", e.target.value)} aria-label="Language">
+                <option value="">Any language</option>
+                {["en", "hi", "hinglish", "ta"].map((k) => <option key={k} value={k}>{label(LANGUAGE, k)}</option>)}
+              </select>
+              <select className="select" value={filters.source} onChange={(e) => set("source", e.target.value)} aria-label="Source">
+                <option value="">All sources</option>
+                {Object.entries(SOURCE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              {filtered && <button type="button" className="btn btn-quiet" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>}
+            </div>
+          )}
+          <p className="live-dot" data-on={live}>{live ? "Live: new messages appear as they arrive" : "Reconnecting to live updates…"}</p>
         </div>
-        <QueueList items={items} error={listError} selected={selected} filtered={filtered} onClear={() => setFilters(NO_FILTERS)} tick={tick} />
+        <QueueList items={items} error={listError} me={me} selected={selected} filtered={filtered} folded={folded} onToggle={toggle} onClear={() => setFilters(NO_FILTERS)} tick={tick} />
       </section>
       <section className="detail" aria-label="Conversation">
         {selected ? (
           <Detail key={selected} id={selected} me={me} version={detailVersion} />
         ) : (
-          <div className="empty">
-            <p>Pick a conversation to read it, take over, or fix the shipment yourself.</p>
-            <p>Marked rows need a person, or waited more than 30 minutes for a first message.</p>
-          </div>
+          <DeskEmpty items={items} me={me} />
         )}
       </section>
     </div>
   );
 }
 
-function QueueList(p: { items: ConversationSummary[] | null; error: string | null; selected: string | null; filtered: boolean; onClear: () => void; tick: number }) {
+function DeskEmpty({ items, me }: { items: ConversationSummary[] | null; me: string }) {
+  const counts = new Map<Group, number>();
+  for (const c of items ?? []) counts.set(groupOf(c, me), (counts.get(groupOf(c, me)) ?? 0) + 1);
+  const n = (counts.get("needs") ?? 0) + (counts.get("mine") ?? 0);
+  return (
+    <div className="desk-empty">
+      <div className="desk-empty-card">
+        <h2>{n === 0 ? "Nothing is waiting for you" : n === 1 ? "1 conversation needs you" : `${n} conversations need you`}</h2>
+        <p>
+          {n === 0
+            ? "The agent is handling everything in the list. Open any conversation to read it, take over, or fix the shipment yourself."
+            : `${n === 1 ? "It is" : "They are"} at the top of the list. Open ${n === 1 ? "it" : "one"} to read what happened, take over the chat, or fix the shipment yourself.`}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function QueueList(p: {
+  items: ConversationSummary[] | null; error: string | null; me: string; selected: string | null; filtered: boolean;
+  folded: Set<Group>; onToggle: (g: Group) => void; onClear: () => void; tick: number;
+}) {
   if (p.error) return <div className="empty"><p className="error">{p.error}</p></div>;
   if (!p.items) return <div className="empty"><p>Loading…</p></div>;
   if (!p.items.length) {
@@ -202,7 +263,7 @@ function QueueList(p: { items: ConversationSummary[] | null; error: string | nul
       <div className="empty">
         {p.filtered ? (
           <>
-            <p>No conversations match these filters.</p>
+            <p>No conversations match.</p>
             <button className="btn" onClick={p.onClear}>Clear filters</button>
           </>
         ) : (
@@ -214,42 +275,84 @@ function QueueList(p: { items: ConversationSummary[] | null; error: string | nul
       </div>
     );
   }
+
+  const byGroup = new Map<Group, ConversationSummary[]>();
+  for (const c of p.items) {
+    const g = groupOf(c, p.me);
+    byGroup.set(g, [...(byGroup.get(g) ?? []), c]);
+  }
+
   return (
-    <ul className="queue-list">
-      {p.items.map((c) => {
-        const flagged = c.needsHuman || (c.slaBreached && !c.firstContactAt);
-        const ownedBySomeone = c.mode === "human" && c.humanOwner && c.leaseUntil && new Date(c.leaseUntil).getTime() > Date.now();
+    <div className="queue-scroll">
+      {GROUPS.filter((g) => byGroup.has(g.key)).map((g) => {
+        const rows = byGroup.get(g.key)!;
+        const open = !p.folded.has(g.key);
         return (
-          <li key={c.id} className="queue-item">
-            <Link href={`/console/c/${c.id}`} aria-current={p.selected === c.id ? "true" : undefined}>
-              <span className="line1">
-                <span className="name">{flagged ? <span className="marker">{c.customerName}</span> : c.customerName}</span>
-                <span className="age">{ago(c.lastMessageAt ?? c.startedAt)}</span>
-              </span>
-              <span className="line2">
-                <StatusPill c={c} />
-                <span>{label(REASON, c.reason)}</span>
-                <span>{c.awb}</span>
-                {c.language && <span>{label(LANGUAGE, c.language)}</span>}
-              </span>
-              {flagged && <span className="flag">{c.needsHuman ? c.needsHumanReason ?? "Needs a person" : "No first message after 30 min"}</span>}
-              {ownedBySomeone && <span className="flag">{c.humanOwner} is handling this</span>}
-              {c.lastMessage && <span className="snippet">{c.lastMessage.role === "customer" ? "Customer: " : ""}{c.lastMessage.text}</span>}
-            </Link>
-          </li>
+          <section key={g.key} className="qgroup" data-group={g.key} aria-label={g.title}>
+            <h2 className="qgroup-head">
+              <button type="button" aria-expanded={open} onClick={() => p.onToggle(g.key)}>
+                <svg className="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                <span>{g.title}</span>
+                <span className="qgroup-n">{rows.length}</span>
+              </button>
+            </h2>
+            {open && g.note && <p className="qgroup-note">{g.note}</p>}
+            {open && (
+              <ul className="queue-list">
+                {rows.map((c) => <Row key={c.id} c={c} group={g.key} me={p.me} selected={p.selected === c.id} />)}
+              </ul>
+            )}
+          </section>
         );
       })}
-    </ul>
+    </div>
   );
 }
 
-function StatusPill({ c }: { c: Pick<ConversationSummary, "status" | "outcome"> }) {
-  const cls = c.outcome === "rto" ? "pill pill-rto" : c.status === "resolved" ? "pill pill-resolved" : c.status === "handed_off" ? "pill pill-human" : "pill";
-  const text = c.status === "resolved" && c.outcome ? label(OUTCOME, c.outcome) : label(STATUS, c.status);
-  return <span className={cls}>{text}</span>;
+function Row({ c, group, me, selected }: { c: ConversationSummary; group: Group; me: string; selected: boolean }) {
+  const someoneElse = leaseLive(c) && c.humanOwner !== me ? c.humanOwner : null;
+  const tone = group === "done" ? (c.outcome === "rto" ? "rto" : c.outcome && ["reattempt", "address_update", "prepaid"].includes(c.outcome) ? "rescued" : "closed") : group;
+  const snippet = c.lastMessage
+    ? `${c.lastMessage.role === "customer" ? "" : c.lastMessage.role === "human" ? "Ops: " : "Agent: "}${c.lastMessage.text}`
+    : "No messages yet";
+  return (
+    <li className="queue-item">
+      <Link href={`/console/c/${c.id}`} aria-current={selected ? "true" : undefined}>
+        <span className="q-avatar" data-tone={tone} aria-hidden="true">{c.customerName.slice(0, 1).toUpperCase()}</span>
+        <span className="q-main">
+          <span className="q-line1">
+            <span className="q-name">{c.customerName}</span>
+            <span className="q-age">{ago(c.lastMessageAt ?? c.startedAt)}</span>
+          </span>
+          {group === "needs" && <span className="q-flag"><span className="marker">{sentence(c.needsHumanReason) ?? "Needs a person"}</span></span>}
+          {someoneElse && <span className="q-flag q-owner">{someoneElse} is replying</span>}
+          {group === "done" ? (
+            <span className="q-outcome" data-tone={tone}>{c.outcome ? label(OUTCOME, c.outcome) : label(STATUS, c.status)}</span>
+          ) : (
+            <span className="q-snippet" data-from={c.lastMessage?.role ?? "none"}>{snippet}</span>
+          )}
+          <span className="q-meta">
+            <span>{label(REASON, c.reason)}</span>
+            <span>{c.awb}</span>
+            {c.language && <span>{label(LANGUAGE, c.language)}</span>}
+            {group === "waiting" && c.slaBreached && <span className="q-late">Over 30 min</span>}
+          </span>
+        </span>
+      </Link>
+    </li>
+  );
 }
 
 // ---- one conversation -------------------------------------------------------------------
+
+const STAGE: Record<string, string> = {
+  collecting: "Asking what to change",
+  confirming: "Waiting for a yes",
+  done: "Done",
+  closed: "Closed",
+  opted_out: "Opted out",
+  handed_off: "Handed to ops",
+};
 
 function Detail({ id, me, version }: { id: string; me: string; version: number }) {
   const [d, setD] = useState<ConversationDetail | null>(null);
@@ -284,11 +387,13 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
   if (!d) return <div className="empty"><p>Loading…</p></div>;
 
   const c = d.conversation;
-  const leaseLive = c.mode === "human" && c.leaseUntil !== null && new Date(c.leaseUntil).getTime() > Date.now();
-  const mine = leaseLive && c.humanOwner === me;
-  const someoneElse = leaseLive && c.humanOwner !== me;
+  const live = leaseLive(c);
+  const mine = live && c.humanOwner === me;
+  const someoneElse = live && c.humanOwner !== me;
   const closed = c.status === "opted_out";
+  const first = c.customerName.split(" ")[0] ?? c.customerName;
   const post = (p: string, body?: unknown) => api(`/api/console/conversations/${id}/${p}`, { method: "POST", body });
+  const takeover = () => run(() => post("takeover"), "You have the conversation. The agent will stay quiet.");
 
   const openChat = async () => {
     const tab = window.open("", "_blank");
@@ -302,120 +407,201 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
     }
   };
 
+  const who = mine ? "You are replying. The agent is paused." : someoneElse ? `${c.humanOwner} is replying` : closed ? "Opted out. Nobody can message them." : c.status === "active" ? "The agent is replying" : label(STATUS, c.status);
+
   return (
-    <>
-      <div className="detail-head">
-        <Link className="btn btn-quiet desk-back" href="/console" aria-label="Back to the list">Back</Link>
-        <div>
-          <h1>{c.customerName}</h1>
-          <p className="sub">
-            {c.brand}, AWB {c.awb}, COD {rupees(c.codAmount)}, attempt {c.attemptNo}
-          </p>
-        </div>
-        <StatusPill c={c} />
-        {c.mode === "human" && leaseLive ? <span className="pill pill-human">{mine ? "You are handling this" : `${c.humanOwner} is handling this`}</span> : <span className="pill">Bot is replying</span>}
-        <div className="actions">
-          {mine ? (
-            <button className="btn" onClick={() => run(() => post("release"), "Handed back to the bot")}>Hand back to bot</button>
-          ) : (
-            <button className="btn btn-primary" disabled={someoneElse || closed} onClick={() => run(() => post("takeover"), "You have the conversation. The bot will stay quiet.")}>Take over</button>
+    <div className="detail-body">
+      <div className="transcript">
+        <header className="desk-head">
+          <Link className="btn btn-quiet desk-back" href="/console" aria-label="Back to the list">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </Link>
+          <span className="q-avatar" data-tone={mine ? "mine" : c.needsHuman ? "needs" : "talking"} aria-hidden="true">{c.customerName.slice(0, 1).toUpperCase()}</span>
+          <div className="desk-head-text">
+            <h1>{c.customerName}</h1>
+            <p data-mode={mine ? "mine" : someoneElse ? "other" : "bot"}>{who}</p>
+          </div>
+          <div className="actions">
+            <button className="btn btn-quiet" onClick={openChat} title="Opens the customer's view in a new tab (logged)">Customer view</button>
+            {mine && <button className="btn" onClick={() => run(() => post("release"), "Handed back to the agent")}>Hand back to agent</button>}
+          </div>
+        </header>
+
+        <div className="messages" aria-live="polite">
+          <Messages d={d} first={first} />
+          {!d.messages.length && (
+            <p className="wa-note">Nothing sent yet.{c.reminderDueAt ? ` The first message goes out ${day(c.reminderDueAt)}, ${clock(c.reminderDueAt)}.` : ""}</p>
           )}
-          <button className="btn" onClick={openChat}>Open customer chat</button>
+          {c.dialogue.pending && c.status === "active" && !mine && (
+            <p className="pending-note">Waiting for {first} to say yes to {describePending(c.dialogue.pending)}.</p>
+          )}
         </div>
+
+        {flash && <p className={flash.ok ? "desk-flash ok" : "desk-flash bad"} role="status">{flash.text}</p>}
+        {mine && !closed ? (
+          <Composer onSend={(text) => run(() => post("messages", { text }))} />
+        ) : (
+          <div className="takeover-bar">
+            <p>
+              {closed ? "The customer opted out. Nobody can message them about this shipment."
+                : someoneElse ? `${c.humanOwner} has this conversation. You can read along.`
+                : c.status === "active" ? `The agent is talking to ${first}. Take over to reply yourself; the agent pauses while you have it.`
+                : "This conversation is finished. Take over if the customer needs something more."}
+            </p>
+            {!closed && !someoneElse && <button className="btn btn-primary" onClick={takeover}>Take over</button>}
+          </div>
+        )}
       </div>
 
-      <div className="detail-body">
-        <div className="transcript">
-          <div className="messages" aria-live="polite">
-            {d.messages.map((m) => (
-              <div key={m.id} className="msg" data-role={m.role}>
-                <span className="who">
-                  {m.role === "customer" ? c.customerName.split(" ")[0] : m.role === "human" ? String(m.meta.agent ?? "Ops") : m.role === "agent" ? "Bot" : "System"}, {clock(m.at)}
-                </span>
-                <span className="bubble">{m.text}</span>
-              </div>
-            ))}
-            {!d.messages.length && <p className="hint">Nothing sent yet. {c.reminderDueAt ? `First message goes out ${day(c.reminderDueAt)}, ${clock(c.reminderDueAt)}.` : ""}</p>}
-          </div>
-          {mine && !closed ? (
-            <Composer onSend={(text) => run(() => post("messages", { text }))} />
+      <aside className="side" aria-label="Shipment and history">
+        <Docket d={d} phone={phone} onReveal={() => api<{ phone: string }>(`/api/console/conversations/${id}/contact`).then((r) => setPhone(r.phone), () => undefined)} />
+
+        <section className="section">
+          <h2>Fix it yourself</h2>
+          {mine ? (
+            <ActionForm onAction={(a) => run(() => post("actions", a), "Saved in the TMS")} onResolve={(b) => run(() => post("resolve", b), "Marked done")} />
           ) : (
-            <p className="composer-note">
-              {closed ? "The customer opted out. Nobody can message them about this shipment." : someoneElse ? `${c.humanOwner} is replying to this customer.` : "Take over to reply yourself. The bot stops replying while you have it."}
-            </p>
+            <p className="hint">Take over first. Changes go to the TMS through the same checks the agent uses: no Sundays, the pincode must be serviceable, nothing after a return is confirmed.</p>
           )}
-        </div>
+        </section>
 
-        <aside className="side">
-          {flash && <div className="section"><p className={flash.ok ? "notice notice-ok" : "notice notice-bad"} role="status">{flash.text}</p></div>}
-
-          <div className="section">
-            <h2>Shipment</h2>
-            <dl className="facts">
-              <dt>Failure</dt><dd>{label(REASON, c.reason)}{c.remark ? `: "${c.remark}"` : ""}</dd>
-              <dt>Address</dt><dd>{c.addressOnFile.line1}, {c.addressOnFile.city} {c.addressOnFile.pincode}</dd>
-              <dt>Phone</dt>
-              <dd>
-                {phone ?? c.phone}{" "}
-                {!phone && (
-                  <button className="btn btn-quiet" style={{ minHeight: 0, padding: "0 4px" }} onClick={() => api<{ phone: string }>(`/api/console/conversations/${id}/contact`).then((r) => setPhone(r.phone), () => undefined)}>
-                    Show (logged)
-                  </button>
-                )}
-              </dd>
-              <dt>Language</dt><dd>{label(LANGUAGE, c.language, "Not yet known")}{c.preferredLanguage ? ` (TMS says ${c.preferredLanguage})` : ""}</dd>
-              <dt>Source</dt><dd>{label(SOURCE, c.source)}</dd>
-              <dt>Agent state</dt><dd>{c.dialogue.stage}{c.dialogue.pending ? `, waiting for a yes on ${describePending(c.dialogue.pending)}` : ""}</dd>
-              {c.needsHuman && <><dt>Flag</dt><dd><span className="marker">{c.needsHumanReason ?? "Needs a person"}</span></dd></>}
-            </dl>
-          </div>
-
-          <div className="section">
-            <h2>Fix it yourself</h2>
-            {mine ? (
-              <ActionForm onAction={(a) => run(() => post("actions", a), "Saved in the TMS")} onResolve={(b) => run(() => post("resolve", b), "Marked done")} />
-            ) : (
-              <p className="hint">Take over first. Changes go to the TMS through the same checks the bot uses: no Sundays, pincode must be serviceable, nothing after a return is confirmed.</p>
-            )}
-          </div>
-
-          <div className="section">
-            <h2>TMS writes</h2>
-            {d.writes.length ? (
-              <table className="writes">
-                <thead><tr><th>Change</th><th>Result</th><th>Tries</th></tr></thead>
-                <tbody>
-                  {d.writes.map((w) => (
-                    <tr key={w.id}>
-                      <td>{label(ACTION, w.action)}<br /><span className="hint">{describePayload(w.action, w.payload)}</span></td>
-                      <td>
-                        <span className={w.status === "applied" ? "pill pill-resolved" : w.status === "rejected" ? "pill pill-rto" : "pill"}>{writeStatus(w.status)}</span>
-                        {w.error && <><br /><span className="hint">{w.error}</span></>}
-                      </td>
-                      <td>{w.attempts}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p className="hint">Nothing written to the TMS yet.</p>
-            )}
-          </div>
-
-          <div className="section">
-            <h2>What happened</h2>
-            <ol className="trail">
-              {d.timeline.map((t) => (
-                <li key={t.id} data-kind={kindOf(t.type)}>
-                  <span className="t">{clock(t.at)}</span>
-                  <span className="e">{eventText(t.type, t.detail)}</span>
+        <section className="section">
+          <h2>Written to the TMS</h2>
+          {d.writes.length ? (
+            <ul className="receipts">
+              {d.writes.map((w) => (
+                <li key={w.id} data-status={w.status}>
+                  <WriteGlyph status={w.status} />
+                  <div>
+                    <p className="r-what">{label(ACTION, w.action)}{describePayload(w.action, w.payload) && <span>{describePayload(w.action, w.payload)}</span>}</p>
+                    <p className="r-how">{writeStatus(w.status)}, {w.attempts === 1 ? "first try" : `${w.attempts} tries`}, {clock(w.updatedAt)}</p>
+                    {w.error && <p className="r-err">{w.error}</p>}
+                  </div>
                 </li>
               ))}
-            </ol>
-          </div>
-        </aside>
-      </div>
+            </ul>
+          ) : (
+            <p className="hint">Nothing written yet.</p>
+          )}
+        </section>
+
+        <section className="section">
+          <h2>What happened</h2>
+          <ol className="trail">
+            {d.timeline.map((t) => (
+              <li key={t.id} data-kind={kindOf(t.type)}>
+                <span className="t">{clock(t.at)}</span>
+                <span className="e">{eventText(t.type, t.detail)}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </aside>
+    </div>
+  );
+}
+
+/** The transcript, in the customer chat's own look: their words on yellow at the left, ours on the right. */
+function Messages({ d, first }: { d: ConversationDetail; first: string }) {
+  let lastDay = "";
+  let lastSide = "";
+  return (
+    <>
+      {d.messages.map((m) => {
+        const chip = dayChip(m.at);
+        const showDay = chip !== lastDay;
+        lastDay = chip;
+        if (m.role === "system") {
+          lastSide = "";
+          return (
+            <Fragment key={m.id}>
+              {showDay && <p className="wa-day">{chip}</p>}
+              <p className="wa-note">{m.text}</p>
+            </Fragment>
+          );
+        }
+        const side = m.role === "customer" ? "in" : "out";
+        const tail = showDay || side !== lastSide;
+        lastSide = side;
+        const who = m.role === "customer" ? (tail ? first : undefined) : m.role === "human" ? String(m.meta.agent ?? "Ops") : tail ? "Agent" : undefined;
+        return (
+          <Fragment key={m.id}>
+            {showDay && <p className="wa-day">{chip}</p>}
+            <Bubble side={side} tail={tail} who={who} text={m.text} at={m.at} tone={m.role} />
+          </Fragment>
+        );
+      })}
     </>
+  );
+}
+
+/** The shipment as the courier's waybill: boxed fields, the AWB with its barcode, and the outcome stamped across it. */
+function Docket({ d, phone, onReveal }: { d: ConversationDetail; phone: string | null; onReveal: () => void }) {
+  const c = d.conversation;
+  const stamp = stampFor(d);
+  return (
+    <section className="docket" aria-label="Shipment">
+      <div className="docket-top">
+        <div>
+          <p className="box-label">Air waybill</p>
+          <p className="docket-awb">{c.awb}</p>
+        </div>
+        <span className="docket-bar" aria-hidden="true" />
+      </div>
+      {c.needsHuman && <p className="docket-flag"><span className="marker">{sentence(c.needsHumanReason) ?? "Needs a person"}</span></p>}
+      <dl className="docket-grid">
+        <Box label="Brand">{c.brand}</Box>
+        <Box label="Cash to collect"><span className="docket-cod">{rupees(c.codAmount)}</span></Box>
+        <Box label="Consignee" wide>{c.customerName}</Box>
+        <Box label="Address on file" wide>{c.addressOnFile.line1}, {c.addressOnFile.city} {c.addressOnFile.pincode}</Box>
+        <Box label="Phone" wide>
+          {phone ?? c.phone}
+          {!phone && <button type="button" className="link-btn" onClick={onReveal}>Show number (logged)</button>}
+        </Box>
+        <Box label={`Attempt ${c.attemptNo} failed`} wide>
+          {label(REASON, c.reason)}
+          {c.remark && <span className="docket-remark">“{c.remark}”</span>}
+        </Box>
+        <Box label="Language">{label(LANGUAGE, c.language, "Not yet known")}{c.preferredLanguage && c.preferredLanguage !== c.language ? <span className="hint"> TMS says {label(LANGUAGE, c.preferredLanguage)}</span> : null}</Box>
+        <Box label="Came from">{label(SOURCE, c.source)}</Box>
+        <Box label="Agent step" wide>{STAGE[c.dialogue.stage] ?? c.dialogue.stage}{c.dialogue.pending ? `: ${describePending(c.dialogue.pending)}` : ""}</Box>
+      </dl>
+      {stamp && (
+        <p className="stamp" data-tone={stamp.tone} aria-label={`Outcome: ${stamp.text}${stamp.detail ? `, ${stamp.detail}` : ""}`}>
+          <span>{stamp.text}</span>
+          {stamp.detail && <small>{stamp.detail}</small>}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Box({ label: text, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className="box" data-wide={wide || undefined}>
+      <dt className="box-label">{text}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function stampFor(d: ConversationDetail): { text: string; detail: string; tone: "rescued" | "rto" | "plain" } | null {
+  const c = d.conversation;
+  if (c.status === "active" || c.status === "handed_off") return null;
+  const applied = [...d.writes].reverse().find((w) => w.status === "applied");
+  const detail = applied ? describePayload(applied.action, applied.payload) : c.resolvedAt ? day(c.resolvedAt) : "";
+  if (c.outcome === "rto") return { text: "Returning to seller", detail: "", tone: "rto" };
+  if (c.outcome && ["reattempt", "address_update", "prepaid"].includes(c.outcome)) return { text: label(OUTCOME, c.outcome), detail, tone: "rescued" };
+  return { text: c.outcome ? label(OUTCOME, c.outcome) : label(STATUS, c.status), detail: "", tone: "plain" };
+}
+
+function WriteGlyph({ status }: { status: string }) {
+  const path = status === "applied" ? "M4 8.5 7 11.5 12.5 5" : status === "rejected" ? "M5 5l6 6M11 5l-6 6" : "M8 4.5V8l2.2 1.6";
+  return (
+    <svg className="r-glyph" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+      <circle cx="8" cy="8" r="7" fill="currentColor" opacity="0.14" />
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
@@ -427,16 +613,21 @@ const kindOf = (type: string) =>
 
 const writeStatus = (s: string) => ({ applied: "Applied", rejected: "Refused", pending: "Sending", unknown: "Checking" })[s] ?? s;
 
+const ymdText = (ymd: string) => {
+  const d = new Date(`${ymd}T12:00:00+05:30`);
+  return Number.isNaN(d.getTime()) ? ymd : d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+};
+
 function describePending(p: Record<string, unknown>): string {
-  if (p.kind === "reattempt") return `a re-attempt on ${String(p.date)}, ${label(SLOT, String(p.slot)).toLowerCase()}`;
+  if (p.kind === "reattempt") return `a re-attempt on ${ymdText(String(p.date))}, ${label(SLOT, String(p.slot)).toLowerCase()}`;
   if (p.kind === "address") return `the address ${String(p.line1)}, ${String(p.pincode)}`;
   if (p.kind === "prepaid") return "switching to prepaid";
   return String(p.kind ?? "a change");
 }
 
 function describePayload(action: string, p: Record<string, unknown>): string {
-  if (action === "reattempt") return `${String(p.date)}, ${label(SLOT, String(p.slot)).toLowerCase()}`;
-  if (action === "address") return `${String(p.line1)}, ${String(p.landmark ?? "")} ${String(p.pincode)}`;
+  if (action === "reattempt") return `${ymdText(String(p.date))}, ${label(SLOT, String(p.slot)).toLowerCase()}`;
+  if (action === "address") return [p.line1, p.landmark, p.pincode].filter(Boolean).map(String).join(", ");
   if (action === "rto") return String(p.reason ?? "");
   return "";
 }
@@ -446,21 +637,23 @@ function Composer({ onSend }: { onSend: (text: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() || busy) return;
     setBusy(true);
     await onSend(text.trim());
     setText("");
     setBusy(false);
   };
   return (
-    <form className="composer" onSubmit={send}>
+    <form className="wa-compose desk-compose" onSubmit={send}>
       <textarea
-        className="textarea" rows={2} value={text} maxLength={2000} placeholder="Write to the customer. No refunds, discounts or free delivery."
+        className="wa-input" rows={1} value={text} maxLength={2000} placeholder="Write to the customer. No refunds, discounts or free delivery."
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(e); } }}
         aria-label="Message to the customer"
       />
-      <button className="btn btn-primary" disabled={busy || !text.trim()}>Send</button>
+      <button className="wa-send" disabled={busy || !text.trim()} aria-label="Send">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z" fill="currentColor" /></svg>
+      </button>
     </form>
   );
 }

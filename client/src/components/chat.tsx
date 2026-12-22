@@ -42,12 +42,15 @@ function TickIcon({ tick }: { tick: Tick }) {
   );
 }
 
-/** One bubble. `tail` marks the first message of a run from the same side. */
-export function Bubble({ side, tail, who, text, at, tick }: {
-  side: "in" | "out"; tail: boolean; who?: string; text: string; at?: string; tick?: Tick;
+/**
+ * One bubble. `tail` marks the first message of a run from the same side. `tone` says who wrote it when the side
+ * alone does not (the ops console shows the customer on the left, but still on yellow).
+ */
+export function Bubble({ side, tail, who, text, at, tick, tone }: {
+  side: "in" | "out"; tail: boolean; who?: string; text: string; at?: string; tick?: Tick; tone?: "customer" | "agent" | "human";
 }) {
   return (
-    <div className="wa-msg" data-side={side} data-tail={tail || undefined}>
+    <div className="wa-msg" data-side={side} data-tail={tail || undefined} data-tone={tone}>
       {who && <span className="wa-who">{who}</span>}
       <p>{text}<span className="wa-meta-space" aria-hidden="true" /></p>
       <span className="wa-meta">

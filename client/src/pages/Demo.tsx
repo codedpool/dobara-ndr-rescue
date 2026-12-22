@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Logo } from "../components/brand";
 import { ChatHeader, Typing } from "../components/chat";
 import { api, ApiError } from "../lib/api";
 import { Link, navigate } from "../lib/router";
@@ -48,7 +49,7 @@ export function DemoPage() {
     <main className="demo">
       <section className="demo-copy">
         <p className="demo-mark">
-          <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1f3a93" /><path d="M8 21h16M8 16h10M8 11h13" stroke="#f7dc2b" strokeWidth="3" strokeLinecap="round" /></svg>
+          <Logo />
           Dobara
         </p>
         <h1>A failed delivery, fixed in the chat</h1>
