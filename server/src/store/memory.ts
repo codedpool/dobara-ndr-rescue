@@ -103,6 +103,9 @@ export class MemoryStore implements Store {
   async listLlmCalls() {
     return [...this.llm];
   }
+  async llmSpendTotal() {
+    return this.llm.reduce((a, c) => a + c.costUsd, 0);
+  }
 
   withLock<T>(conversationId: string, fn: () => Promise<T>) {
     return this.mutex.run(conversationId, fn);

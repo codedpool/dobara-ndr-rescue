@@ -129,6 +129,8 @@ export interface Store {
 
   recordLlmCall(c: LlmCallRecord): Promise<void>;
   listLlmCalls(): Promise<LlmCallRecord[]>;
+  /** Total model spend so far (USD); seeds the in-process spend cap at startup. */
+  llmSpendTotal(): Promise<number>;
 
   /** Runs fn with exclusive access to one conversation (single process). */
   withLock<T>(conversationId: string, fn: () => Promise<T>): Promise<T>;

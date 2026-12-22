@@ -1,0 +1,139 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, describe, expect, it } from "vitest";
+import { connect, schema } from "../src/db/index.js";
+import { MemoryStore } from "../src/store/memory.js";
+import { PgStore } from "../src/store/pg.js";
+import type { NewConversation, Store } from "../src/store/types.js";
+import { initialState } from "../src/agent/dialogue.js";
+import { inArray, like } from "drizzle-orm";
+
+const tag = `T${randomUUID().slice(0, 8)}`;
+
+const sample = (over: Partial<NewConversation> = {}): NewConversation => ({
+  awb: `${tag}-${randomUUID().slice(0, 6)}`, ndrId: null, tmsApiKey: "k", tmsKeyHash: "h", brand: "Wakefit", reasonCode: "CUSTOMER_NOT_REACHABLE",
+  courierRemark: "no answer", customerName: "Asha Rao", customerPhone: "9000000000", phoneHash: `ph-${tag}-${randomUUID().slice(0, 6)}`, city: "Pune",
+  codAmount: 499, attemptNo: 1, preferredLanguage: null, source: "eval",
+  state: initialState({ reason: "CUSTOMER_NOT_REACHABLE", remark: "no answer", brand: "Wakefit", name: "Asha Rao", city: "Pune", line1: "1 MG Road", pincode: "411001", preferredLanguage: null }),
+  ...over,
+});
+
+function contract(name: string, make: () => Store) {
+  describe(`${name} store contract`, { timeout: 40_000 }, () => {
+    const s = make();
+
+    it("creates, reads and updates a conversation", async () => {
+      const c = await s.createConversation(sample());
+      expect(c.status).toBe("active");
+      expect(c.mode).toBe("bot");
+      const got = await s.getConversation(c.id);
+      expect(got?.awb).toBe(c.awb);
+      expect(got?.state.stage).toBe("collecting");
+      const upd = await s.updateConversation(c.id, { status: "resolved", outcome: "reattempt", needsHuman: true });
+      expect(upd.status).toBe("resolved");
+      expect(upd.needsHuman).toBe(true);
+      expect(upd.updatedAt.getTime()).toBeGreaterThanOrEqual(c.updatedAt.getTime());
+      expect(await s.getConversation(randomUUID())).toBeNull();
+    });
+
+    it("filters conversations", async () => {
+      const a = await s.createConversation(sample({ brand: `B${tag}`, reasonCode: "ADDRESS_ISSUE" }));
+      await s.createConversation(sample({ brand: `B${tag}` }));
+      await s.updateConversation(a.id, { language: "ta" });
+      expect((await s.listConversations({ brand: `B${tag}` })).length).toBe(2);
+      expect((await s.listConversations({ brand: `B${tag}`, reason: "ADDRESS_ISSUE" })).map((c) => c.id)).toEqual([a.id]);
+      expect((await s.listConversations({ brand: `B${tag}`, language: "ta" })).length).toBe(1);
+      expect((await s.listConversations({ q: a.awb })).length).toBe(1);
+      expect((await s.listConversations({ q: "100%_nothing" })).length).toBe(0);
+    });
+
+    it("keeps messages in order and the timeline per shipment", async () => {
+      const c = await s.createConversation(sample());
+      await s.addMessage({ conversationId: c.id, role: "agent", text: "hello" });
+      await s.addMessage({ conversationId: c.id, role: "customer", text: "hi", meta: { lang: "en" } });
+      expect((await s.listMessages(c.id)).map((m) => m.text)).toEqual(["hello", "hi"]);
+      await s.addTimeline({ awb: c.awb, conversationId: c.id, type: "a" });
+      await s.addTimeline({ awb: c.awb, type: "b", detail: { x: 1 } });
+      const tl = await s.listTimeline(c.awb);
+      expect(tl.map((t) => t.type)).toEqual(["a", "b"]);
+      expect(tl[1]!.detail).toEqual({ x: 1 });
+    });
+
+    it("insertWrite is insert-or-get on the idempotency key", async () => {
+      const c = await s.createConversation(sample());
+      const key = `k-${randomUUID()}`;
+      const w = { conversationId: c.id, awb: c.awb, action: "reattempt", payload: { date: "2026-12-23", slot: "morning" }, idemKey: key };
+      const first = await s.insertWrite(w);
+      expect(first.created).toBe(true);
+      const again = await s.insertWrite(w);
+      expect(again.created).toBe(false);
+      expect(again.row.id).toBe(first.row.id);
+      // concurrent inserts still yield exactly one row
+      const key2 = `k-${randomUUID()}`;
+      const racers = await Promise.all(Array.from({ length: 6 }, () => s.insertWrite({ ...w, idemKey: key2 })));
+      expect(racers.filter((r) => r.created).length).toBe(1);
+      const upd = await s.updateWrite(first.row.id, { status: "applied", attempts: 2, response: { ok: true } });
+      expect(upd.status).toBe("applied");
+      expect((await s.listWrites({ awb: c.awb, status: "applied" })).length).toBe(1);
+      expect((await s.listWrites({ awb: c.awb, status: "pending" })).length).toBe(1);
+    });
+
+    it("tracks suppression by phone hash", async () => {
+      const h = `ph-${randomUUID()}`;
+      expect(await s.isSuppressed(h)).toBe(false);
+      await s.suppress(h, "AWB1", "stop");
+      await s.suppress(h, "AWB1", "stop"); // idempotent
+      expect(await s.isSuppressed(h)).toBe(true);
+    });
+
+    it("finds due reminders only for active bot conversations", async () => {
+      const past = new Date(Date.now() - 60_000);
+      const due = await s.createConversation(sample());
+      await s.updateConversation(due.id, { reminderDueAt: past });
+      const human = await s.createConversation(sample());
+      await s.updateConversation(human.id, { reminderDueAt: past, mode: "human" });
+      const closed = await s.createConversation(sample());
+      await s.updateConversation(closed.id, { reminderDueAt: past, status: "closed" });
+      const future = await s.createConversation(sample());
+      await s.updateConversation(future.id, { reminderDueAt: new Date(Date.now() + 3_600_000) });
+      const ids = (await s.dueReminders(new Date(), 500)).map((c) => c.id);
+      expect(ids).toContain(due.id);
+      for (const x of [human, closed, future]) expect(ids).not.toContain(x.id);
+    });
+
+    it("records model calls and totals the spend", async () => {
+      const before = await s.llmSpendTotal();
+      await s.recordLlmCall({ conversationId: null, purpose: "test", model: "m", promptTokens: 10, cachedTokens: 0, completionTokens: 5, costUsd: 0.000123, latencyMs: 9 });
+      expect((await s.llmSpendTotal()) - before).toBeCloseTo(0.000123, 7);
+    });
+
+    it("serialises work on one conversation", async () => {
+      const order: string[] = [];
+      const a = s.withLock("x", async () => { await new Promise((r) => setTimeout(r, 20)); order.push("a"); });
+      const b = s.withLock("x", async () => { order.push("b"); });
+      await Promise.all([a, b]);
+      expect(order).toEqual(["a", "b"]);
+    });
+  });
+}
+
+contract("memory", () => new MemoryStore());
+
+// Hits the real database; only when asked. Cleans up the rows it created.
+if (process.env.PG_TEST === "1") {
+  const { db, close } = connect();
+  contract("postgres", () => new PgStore(db));
+  afterAll(async () => {
+    const convs = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(like(schema.conversations.awb, `${tag}-%`));
+    const ids = convs.map((c) => c.id);
+    if (ids.length) {
+      await db.delete(schema.messages).where(inArray(schema.messages.conversationId, ids));
+      await db.delete(schema.timelineEvents).where(like(schema.timelineEvents.awb, `${tag}-%`));
+      await db.delete(schema.tmsWrites).where(like(schema.tmsWrites.awb, `${tag}-%`));
+      await db.delete(schema.conversations).where(inArray(schema.conversations.id, ids));
+    }
+    await db.delete(schema.suppressions).where(like(schema.suppressions.awb, "AWB1"));
+    await db.delete(schema.llmCalls).where(like(schema.llmCalls.purpose, "test"));
+    await db.delete(schema.suppressions).where(like(schema.suppressions.phoneHash, `ph-%`));
+    await close();
+  });
+}
