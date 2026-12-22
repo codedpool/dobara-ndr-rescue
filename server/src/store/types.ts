@@ -102,6 +102,7 @@ export interface ConversationFilter {
   needsHuman?: boolean;
   mode?: string;
   q?: string;
+  source?: string;
   limit?: number;
   offset?: number;
 }
@@ -121,6 +122,24 @@ export interface InboxRecord {
   lastError: string | null;
   receivedAt: Date;
   processedAt: Date | null;
+}
+
+/** Lean per-conversation numbers for the metrics page. */
+export interface StatsRow {
+  id: string;
+  brand: string;
+  reasonCode: string;
+  language: string | null;
+  status: ConvStatus;
+  outcome: string | null;
+  needsHuman: boolean;
+  source: ConvSource;
+  startedAt: Date;
+  firstContactAt: Date | null;
+  resolvedAt: Date | null;
+  /** Messages we sent (bot and human). Channel cost is per message. */
+  sent: number;
+  llmUsd: number;
 }
 
 export interface Store {
@@ -145,6 +164,9 @@ export interface Store {
 
   addMessage(m: Pick<MessageRecord, "conversationId" | "role" | "text"> & { meta?: Record<string, unknown> }): Promise<MessageRecord>;
   listMessages(conversationId: string): Promise<MessageRecord[]>;
+  /** The newest message of each conversation, for list previews. */
+  lastMessages(conversationIds: string[]): Promise<Map<string, MessageRecord>>;
+  statsRows(f?: { source?: string }): Promise<StatsRow[]>;
 
   addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }): Promise<void>;
   listTimeline(awb: string): Promise<TimelineRecord[]>;

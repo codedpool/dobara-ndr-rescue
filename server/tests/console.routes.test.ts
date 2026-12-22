@@ -1,0 +1,203 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { Orchestrator } from "../src/agent/orchestrator.js";
+import { fastConfirm, heuristicUnderstand } from "../src/agent/understand.js";
+import { computeMetrics } from "../src/console/metrics.js";
+import { Signer } from "../src/console/session.js";
+import { ConversationEvents } from "../src/lib/events.js";
+import { MemoryStore } from "../src/store/memory.js";
+import type { StatsRow } from "../src/store/types.js";
+import { TmsClient } from "../src/tms/client.js";
+import type { NdrEvent } from "../src/tms/types.js";
+import { FakeTms } from "./helpers/fakeTms.js";
+
+let tms: FakeTms;
+let seq = 0;
+beforeAll(async () => {
+  tms = new FakeTms(40);
+  await tms.start();
+});
+afterAll(async () => {
+  await tms.stop();
+});
+beforeEach(() => {
+  tms.applied.length = 0;
+  tms.clearFaults();
+});
+
+let clock = new Date("2026-12-22T05:00:00Z"); // Tue 10:30 IST
+
+async function setup(password: string | undefined = "s3cret") {
+  const store = new MemoryStore();
+  const client = new TmsClient({ baseUrl: tms.baseUrl, apiKey: `console-key-${seq++}`, ratePerMin: 10_000, windowMs: 1000, timeoutMs: 2000, baseDelayMs: 1, maxDelayMs: 5 });
+  const understand = (async (text: string, state: Parameters<typeof fastConfirm>[1], o: { now?: Date } = {}) => ({
+    understanding: fastConfirm(text, state) ?? heuristicUnderstand(text, { now: o.now ?? clock }), usage: null, source: "rule" as const,
+  })) as never;
+  const events = new ConversationEvents();
+  const orch = new Orchestrator({ store, tmsFor: () => client, now: () => clock, understand, events });
+  const app = await buildApp({
+    orch, store, tmsFor: () => client, evalHooks: false,
+    console: { events, signer: new Signer("test-secret"), password, llmBudgetUsd: 3, cost: { usdInr: 85, msgCostInr: 0.12, gstRate: 0.18 } },
+  });
+  return { app, store, orch, events };
+}
+
+type App = Awaited<ReturnType<typeof setup>>["app"];
+async function login(app: App, name = "Asha") {
+  const r = await app.inject({ method: "POST", url: "/api/console/login", payload: { name, password: "s3cret" } });
+  expect(r.statusCode).toBe(200);
+  return String(r.headers["set-cookie"]).split(";")[0]!;
+}
+
+const ndr = (awb: string, over: Partial<NdrEvent> = {}): NdrEvent => ({
+  ndr_id: `NDR-${seq++}`, awb, brand: "Wakefit", reason_code: "CUSTOMER_NOT_REACHABLE", courier_remark: "Phone switched off, no answer at door",
+  attempt_no: 2, attempted_at: "2026-12-21T10:00:00Z", payment_mode: "COD", cod_amount: 499,
+  customer: { name: "Kavya Sharma", phone: "9167021521", preferred_language: "en" }, address: { line1: "108, Civil Lines", city: "Mumbai", pincode: "400013" }, items: [],
+  ...over,
+} as NdrEvent);
+
+describe("console auth", () => {
+  it("everything needs a session; a wrong password is refused", async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: "GET", url: "/api/console/conversations" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/api/console/login", payload: { name: "Asha", password: "nope" } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/api/console/login", payload: { name: "<script>", password: "s3cret" } })).statusCode).toBe(400);
+    const cookie = await login(app);
+    const me = await app.inject({ method: "GET", url: "/api/console/me", headers: { cookie } });
+    expect(me.json()).toEqual({ name: "Asha", passwordProtected: true });
+    // a tampered cookie is rejected
+    const forged = cookie.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+    expect((await app.inject({ method: "GET", url: "/api/console/me", headers: { cookie: forged } })).statusCode).toBe(401);
+  });
+});
+
+describe("console data", () => {
+  it("lists conversations with a masked phone and no secrets, and filters them", async () => {
+    const { app, orch } = await setup();
+    await orch.start(ndr("AWB0001"), "tms-secret-key", { source: "eval", enforceWindow: false });
+    await orch.start(ndr("AWB0002", { reason_code: "ADDRESS_ISSUE", courier_remark: "Pincode mismatch" }), "tms-secret-key", { source: "poller", enforceWindow: false });
+    const cookie = await login(app);
+    const all = await app.inject({ method: "GET", url: "/api/console/conversations", headers: { cookie } });
+    const body = all.body;
+    expect(body).not.toContain("tms-secret-key");
+    expect(body).not.toContain("9167021521");
+    const items = all.json().items;
+    expect(items).toHaveLength(2);
+    expect(items[0].phone).toMatch(/•+1521$/);
+    expect(items[0].lastMessage.role).toBe("agent");
+    const filtered = await app.inject({ method: "GET", url: "/api/console/conversations?reason=ADDRESS_ISSUE&source=poller", headers: { cookie } });
+    expect(filtered.json().items.map((i: { awb: string }) => i.awb)).toEqual(["AWB0002"]);
+  });
+
+  it("shows the transcript, timeline and writes; revealing the phone is logged", async () => {
+    const { app, orch, store } = await setup();
+    const { conversation } = await orch.start(ndr("AWB0003"), "k", { source: "eval", enforceWindow: false });
+    await orch.handleMessage(conversation.id, "tomorrow morning");
+    await orch.handleMessage(conversation.id, "yes");
+    const cookie = await login(app);
+    const d = (await app.inject({ method: "GET", url: `/api/console/conversations/${conversation.id}`, headers: { cookie } })).json();
+    expect(d.conversation.status).toBe("resolved");
+    expect(d.messages.map((m: { role: string }) => m.role)).toEqual(["agent", "customer", "agent", "customer", "agent"]);
+    expect(d.writes).toHaveLength(1);
+    expect(d.writes[0]).toMatchObject({ action: "reattempt", status: "applied" });
+    expect(d.timeline.map((t: { type: string }) => t.type)).toContain("tms_write_applied");
+    const contact = await app.inject({ method: "GET", url: `/api/console/conversations/${conversation.id}/contact`, headers: { cookie } });
+    expect(contact.json().phone).toBe("9167021521");
+    expect((await store.listTimeline("AWB0003")).find((t) => t.type === "phone_revealed")?.detail).toEqual({ agent: "Asha" });
+  });
+});
+
+describe("human takeover and write-backs from the console", () => {
+  it("a person takes over, replies, books a re-attempt through the ledger, and others are kept out", async () => {
+    const { app, orch } = await setup();
+    const { conversation: c } = await orch.start(ndr("AWB0004"), "k", { source: "poller", enforceWindow: false });
+    const asha = await login(app, "Asha");
+    const ravi = await login(app, "Ravi");
+    const url = (p: string) => `/api/console/conversations/${c.id}/${p}`;
+    expect((await app.inject({ method: "POST", url: url("messages"), headers: { cookie: asha }, payload: { text: "hi" } })).statusCode).toBe(409); // not taken over yet
+    expect((await app.inject({ method: "POST", url: url("takeover"), headers: { cookie: asha } })).json().conversation.mode).toBe("human");
+    expect((await app.inject({ method: "POST", url: url("takeover"), headers: { cookie: ravi } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "POST", url: url("messages"), headers: { cookie: asha }, payload: { text: "Hi Kavya, Asha from the delivery desk." } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: url("messages"), headers: { cookie: asha }, payload: { text: "You get a 10% discount" } })).statusCode).toBe(422);
+
+    // the same rules as the bot
+    const outside = await app.inject({ method: "POST", url: url("actions"), headers: { cookie: asha }, payload: { action: "reattempt", date: "2026-12-29", slot: "morning" } });
+    expect(outside.statusCode).toBe(422);
+    const badPin = await app.inject({ method: "POST", url: url("actions"), headers: { cookie: asha }, payload: { action: "address", line1: "12 MG Road", landmark: "near SBI", pincode: "40001" } });
+    expect(badPin.statusCode).toBe(422);
+    expect(tms.applied).toHaveLength(0);
+
+    const ok = await app.inject({ method: "POST", url: url("actions"), headers: { cookie: asha }, payload: { action: "reattempt", date: "2026-12-23", slot: "evening" } });
+    expect(ok.json()).toMatchObject({ ok: true, conversation: { status: "resolved", outcome: "reattempt" } });
+    expect(tms.shipment("AWB0004").next_attempt).toEqual({ date: "2026-12-23", slot: "evening" });
+    // the same action again is not a second booking
+    await app.inject({ method: "POST", url: url("actions"), headers: { cookie: asha }, payload: { action: "reattempt", date: "2026-12-23", slot: "evening" } });
+    expect(tms.appliedFor("AWB0004", "reattempt")).toHaveLength(1);
+
+    const released = await app.inject({ method: "POST", url: url("release"), headers: { cookie: asha } });
+    expect(released.json().conversation.mode).toBe("bot");
+  });
+
+  it("a person can close a conversation by hand", async () => {
+    const { app, orch } = await setup();
+    const { conversation: c } = await orch.start(ndr("AWB0005"), "k", { source: "poller", enforceWindow: false });
+    const cookie = await login(app);
+    await app.inject({ method: "POST", url: `/api/console/conversations/${c.id}/takeover`, headers: { cookie } });
+    const r = await app.inject({ method: "POST", url: `/api/console/conversations/${c.id}/resolve`, headers: { cookie }, payload: { status: "closed", note: "customer will collect from hub" } });
+    expect(r.json().conversation).toMatchObject({ status: "closed", needsHuman: false });
+  });
+});
+
+describe("metrics", () => {
+  it("counts rescues, time to resolve and cost per rescued shipment", () => {
+    const t = (min: number) => new Date(Date.UTC(2026, 11, 22, 5, min));
+    const row = (o: Partial<StatsRow>): StatsRow => ({
+      id: String(seq++), brand: "Wakefit", reasonCode: "CUSTOMER_NOT_REACHABLE", language: "en", status: "active", outcome: null, needsHuman: false, source: "poller",
+      startedAt: t(0), firstContactAt: t(1), resolvedAt: null, sent: 2, llmUsd: 0.0002, ...o,
+    });
+    const m = computeMetrics(
+      [
+        row({ status: "resolved", outcome: "reattempt", resolvedAt: t(11) }),
+        row({ status: "resolved", outcome: "prepaid", resolvedAt: t(31) }),
+        row({ status: "resolved", outcome: "rto", resolvedAt: t(21) }),
+        row({ status: "no_reply", outcome: "no_reply", needsHuman: true, firstContactAt: t(45) }),
+        row({ firstContactAt: null }),
+      ],
+      { usdInr: 85, msgCostInr: 0.12, gstRate: 0.18 },
+    );
+    expect(m).toMatchObject({ conversations: 5, contacted: 4, rescued: 2, rescuedPct: 50, rto: 1, noReply: 1, needsHuman: 1, contactedWithin30Pct: 75 });
+    expect(m.resolveMinutesMedian).toBe(20);
+    expect(m.cost.messagesSent).toBe(10);
+    expect(m.cost.channelInr).toBeCloseTo(10 * 0.12 * 1.18, 2);
+    expect(m.cost.perRescuedInr).toBeCloseTo((10 * 0.12 * 1.18 + 5 * 0.0002 * 85) / 2, 2);
+  });
+
+  it("the endpoint returns metrics plus the model budget", async () => {
+    const { app, orch } = await setup();
+    await orch.start(ndr("AWB0006"), "k", { source: "poller", enforceWindow: false });
+    const cookie = await login(app);
+    const m = (await app.inject({ method: "GET", url: "/api/console/metrics?source=poller", headers: { cookie } })).json();
+    expect(m.conversations).toBe(1);
+    expect(m.llmBudget.capUsd).toBe(3);
+  });
+});
+
+describe("live updates", () => {
+  it("streams an event when a conversation changes", async () => {
+    const { app, orch } = await setup();
+    const cookie = await login(app);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (app.server.address() as { port: number }).port;
+    const ctrl = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}/api/console/events`, { headers: { cookie }, signal: ctrl.signal });
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    await reader.read(); // ": connected"
+    await orch.start(ndr("AWB0007"), "k", { source: "poller", enforceWindow: false });
+    let got = "";
+    while (!got.includes("AWB0007")) got += new TextDecoder().decode((await reader.read()).value);
+    expect(got).toContain("event: conversation");
+    ctrl.abort();
+    await app.close();
+  });
+});

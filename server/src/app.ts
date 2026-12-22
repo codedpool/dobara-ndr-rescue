@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { Orchestrator } from "./agent/orchestrator.js";
 import { config } from "./config.js";
 import { logger } from "./lib/logger.js";
+import { registerConsoleRoutes, type ConsoleDeps } from "./routes/console.js";
 import { registerEvalRoutes } from "./routes/eval.js";
 import type { Store } from "./store/types.js";
 import type { TmsClient } from "./tms/client.js";
@@ -15,6 +16,7 @@ export interface AppContext {
   store: Store;
   tmsFor(apiKey: string): TmsClient;
   evalHooks?: boolean;
+  console?: Omit<ConsoleDeps, "orch" | "store">;
 }
 
 export async function buildApp(ctx?: AppContext) {
@@ -23,6 +25,7 @@ export async function buildApp(ctx?: AppContext) {
   app.get("/api/health", async () => ({ ok: true }));
 
   if (ctx && (ctx.evalHooks ?? config.EVAL_HOOKS)) registerEvalRoutes(app, ctx);
+  if (ctx?.console) await registerConsoleRoutes(app, { ...ctx.console, orch: ctx.orch, store: ctx.store });
 
   // serve the built client in production
   const here = path.dirname(fileURLToPath(import.meta.url));

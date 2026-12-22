@@ -6,11 +6,14 @@ import { Priority } from "../tms/limiter.js";
 import { keyHash } from "../tms/factory.js";
 import { WriteLedger } from "../tms/ledger.js";
 import type { NdrEvent, ReasonCode } from "../tms/types.js";
+import type { ConversationEvents } from "../lib/events.js";
+import type { Slot } from "../tms/types.js";
+import { classify, istNow, slotHasPassed } from "./dates.js";
 import { buildOpener, initialState, reminderText, step, type NdrContext } from "./dialogue.js";
 import { render, type Lang } from "./i18n.js";
 import { isOptOut, promisesMoney } from "./safety.js";
 import { understand as realUnderstand } from "./understand.js";
-import type { Ctx, DialogueState } from "./types.js";
+import type { Ctx, DialogueState, Outcome, WriteRequest } from "./types.js";
 import { inSendWindow, nextWindowOpen, type SendWindow } from "./window.js";
 
 export type OrchestratorErrorCode = "not_found" | "conflict" | "forbidden" | "rejected";
@@ -36,7 +39,18 @@ export interface OrchestratorDeps {
   turnBudgetMs?: number;
   /** Share of the turn the model may use. Default 0.5. */
   llmShare?: number;
+  /** Live-update fan-out for the console. */
+  events?: ConversationEvents;
 }
+
+/** What a person on the ops desk can do to a shipment, through the same ledger as the bot. */
+export type HumanAction =
+  | { action: "reattempt"; date: string; slot: Slot }
+  | { action: "address"; line1: string; landmark: string; pincode: string }
+  | { action: "prepaid" }
+  | { action: "rto"; reason: string };
+
+const OUTCOME_OF: Record<HumanAction["action"], Outcome> = { reattempt: "reattempt", address: "address_update", prepaid: "prepaid", rto: "rto" };
 
 export interface TurnResult {
   conversation: ConversationRecord;
@@ -81,6 +95,10 @@ export class Orchestrator {
   // ---------------------------------------------------------------------------
 
   async start(ev: NdrEvent, tmsApiKey: string, opts: StartOptions): Promise<TurnResult> {
+    return this.announce(await this.startInner(ev, tmsApiKey, opts));
+  }
+
+  private async startInner(ev: NdrEvent, tmsApiKey: string, opts: StartOptions): Promise<TurnResult> {
     const now = this.clock();
     const ctx: NdrContext = {
       reason: ev.reason_code as ReasonCode,
@@ -144,6 +162,10 @@ export class Orchestrator {
   // ---------------------------------------------------------------------------
 
   async handleMessage(conversationId: string, rawText: string): Promise<TurnResult> {
+    return this.announce(await this.handleMessageLocked(conversationId, rawText));
+  }
+
+  private handleMessageLocked(conversationId: string, rawText: string): Promise<TurnResult> {
     return this.store.withLock(conversationId, async () => {
       const conv = await this.mustGet(conversationId);
       const text = rawText.replace(/\u0000/g, "").trim().slice(0, MAX_TEXT);
@@ -258,7 +280,8 @@ export class Orchestrator {
   // ---------------------------------------------------------------------------
 
   async tick(conversationId: string, opts: { force?: boolean } = {}): Promise<TurnResult> {
-    return this.store.withLock(conversationId, async () => this.tickLocked(await this.mustGet(conversationId), opts.force === true));
+    const r = await this.store.withLock(conversationId, async () => this.tickLocked(await this.mustGet(conversationId), opts.force === true));
+    return this.announce(r);
   }
 
   private async tickLocked(conv: ConversationRecord, force: boolean): Promise<TurnResult> {
@@ -311,7 +334,7 @@ export class Orchestrator {
   // ---------------------------------------------------------------------------
 
   async takeover(conversationId: string, agent: string): Promise<ConversationRecord> {
-    return this.store.withLock(conversationId, async () => {
+    return this.announceConv(await this.store.withLock(conversationId, async () => {
       const conv = await this.mustGet(conversationId);
       const now = this.clock();
       if (conv.mode === "human" && conv.humanOwner !== agent && conv.leaseUntil && conv.leaseUntil > now) {
@@ -321,11 +344,11 @@ export class Orchestrator {
       return this.store.updateConversation(conv.id, {
         mode: "human", humanOwner: agent, leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000), needsHuman: false, reminderDueAt: null,
       });
-    });
+    }));
   }
 
   async release(conversationId: string, agent: string): Promise<ConversationRecord> {
-    return this.store.withLock(conversationId, async () => {
+    return this.announceConv(await this.store.withLock(conversationId, async () => {
       const conv = await this.mustGet(conversationId);
       if (conv.mode !== "human") return conv;
       if (conv.humanOwner !== agent) throw new OrchestratorError("conflict", `${conv.humanOwner} is handling this conversation`);
@@ -334,18 +357,17 @@ export class Orchestrator {
       return this.store.updateConversation(conv.id, {
         mode: "bot", humanOwner: null, leaseUntil: null, reminderDueAt: active ? this.nextReminder(this.clock(), conv.source) : null,
       });
-    });
+    }));
   }
 
   /** Check-before-send: the lease and the customer's opt-out are re-read inside the lock. */
   async humanSend(conversationId: string, agent: string, rawText: string): Promise<TurnResult> {
-    return this.store.withLock(conversationId, async () => {
+    return this.announce(await this.store.withLock(conversationId, async () => {
       const conv = await this.mustGet(conversationId);
       const now = this.clock();
       const text = rawText.trim().slice(0, MAX_TEXT);
       if (!text) throw new OrchestratorError("rejected", "message is empty");
-      if (conv.mode !== "human" || conv.humanOwner !== agent) throw new OrchestratorError("conflict", "take over the conversation before replying");
-      if (!conv.leaseUntil || conv.leaseUntil <= now) throw new OrchestratorError("conflict", "your takeover has expired; take over again");
+      this.assertOwner(conv, agent, now);
       if (conv.status === "opted_out" || (await this.isSuppressed(conv))) {
         throw new OrchestratorError("forbidden", "the customer opted out; no further messages can be sent");
       }
@@ -354,7 +376,86 @@ export class Orchestrator {
       await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_message", detail: { agent } });
       const updated = await this.store.updateConversation(conv.id, { lastMessageAt: now, leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000) });
       return { conversation: updated, messages: [text] };
+    }));
+  }
+
+  /**
+   * A person fixes the shipment directly (they agreed it with the customer, or the bot could not).
+   * Same rules as the bot: date window, no Sundays, pincode check, and the ledger's RTO and opt-out guards.
+   */
+  async humanAction(conversationId: string, agent: string, a: HumanAction): Promise<{ conversation: ConversationRecord; ok: boolean; reason?: string }> {
+    const out = await this.store.withLock(conversationId, async () => {
+      const conv = await this.mustGet(conversationId);
+      const now = this.clock();
+      this.assertOwner(conv, agent, now);
+      const tms = this.deps.tmsFor(conv.tmsApiKey).withDeadline(Date.now() + (this.deps.turnBudgetMs ?? 25_000));
+
+      let req: WriteRequest;
+      if (a.action === "reattempt") {
+        const day = classify(a.date, istNow(now).ymd);
+        if (!day.ok) throw new OrchestratorError("rejected", day.reason === "sunday" ? "no deliveries on Sunday" : "the date must be today or up to 3 days ahead (IST)");
+        if (slotHasPassed(a.date, a.slot, now)) throw new OrchestratorError("rejected", "that slot has already passed today");
+        req = { action: "reattempt", date: a.date, slot: a.slot };
+      } else if (a.action === "address") {
+        const line1 = a.line1.trim(), landmark = a.landmark.trim(), pincode = a.pincode.trim();
+        if (!line1 || !landmark) throw new OrchestratorError("rejected", "house number / line 1 and a landmark are both needed");
+        if (!/^[1-9]\d{5}$/.test(pincode)) throw new OrchestratorError("rejected", "the pincode must be 6 digits");
+        const pin = await tms.getPincode(pincode, Priority.chat).catch(() => null);
+        if (pin && !pin.valid) throw new OrchestratorError("rejected", `pincode ${pincode} does not exist`);
+        if (pin && !pin.serviceable) throw new OrchestratorError("rejected", `pincode ${pincode} is not serviceable`);
+        req = { action: "address", line1, landmark, pincode, city: conv.city };
+      } else if (a.action === "prepaid") {
+        req = { action: "prepaid" };
+      } else {
+        req = { action: "rto", reason: a.reason.trim() || "marked by ops" };
+      }
+
+      const decisions = conv.state.decisions + 1;
+      const r = await this.ledger.submit({ conversationId: conv.id, awb: conv.awb, tms, req, decision: decisions });
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_action", detail: { agent, action: a.action, ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) } });
+      if (!r.ok) {
+        const c = await this.store.updateConversation(conv.id, { state: { ...conv.state, decisions }, leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000) });
+        return { conversation: c, ok: false, reason: r.reason };
+      }
+      const outcome = OUTCOME_OF[a.action];
+      const c = await this.store.updateConversation(conv.id, {
+        state: { ...conv.state, decisions, stage: "done", outcome, pending: null },
+        status: "resolved", outcome, resolvedAt: conv.resolvedAt ?? now, needsHuman: false, needsHumanReason: null, reminderDueAt: null,
+        leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000),
+      });
+      return { conversation: c, ok: true };
     });
+    this.announceConv(out.conversation);
+    return out;
+  }
+
+  /** Close a conversation by hand: resolved (sorted outside the chat) or closed (nothing more to do). */
+  async humanResolve(conversationId: string, agent: string, how: { status: "resolved" | "closed"; note?: string }): Promise<ConversationRecord> {
+    return this.announceConv(await this.store.withLock(conversationId, async () => {
+      const conv = await this.mustGet(conversationId);
+      const now = this.clock();
+      this.assertOwner(conv, agent, now);
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_resolved", detail: { agent, status: how.status, note: (how.note ?? "").slice(0, 500) } });
+      return this.store.updateConversation(conv.id, {
+        status: how.status, outcome: conv.outcome ?? (how.status === "closed" ? "closed" : null), resolvedAt: conv.resolvedAt ?? now,
+        needsHuman: false, needsHumanReason: null, reminderDueAt: null, state: { ...conv.state, stage: how.status === "closed" ? "closed" : "done" },
+      });
+    }));
+  }
+
+  private assertOwner(conv: ConversationRecord, agent: string, now: Date): void {
+    if (conv.mode !== "human" || conv.humanOwner !== agent) throw new OrchestratorError("conflict", "take over the conversation first");
+    if (!conv.leaseUntil || conv.leaseUntil <= now) throw new OrchestratorError("conflict", "your takeover has expired; take over again");
+  }
+
+  private announce(r: TurnResult): TurnResult {
+    this.announceConv(r.conversation);
+    return r;
+  }
+
+  private announceConv(c: ConversationRecord): ConversationRecord {
+    this.deps.events?.emit({ id: c.id, awb: c.awb, status: c.status, mode: c.mode, needsHuman: c.needsHuman, source: c.source, updatedAt: c.updatedAt.toISOString() });
+    return c;
   }
 
   /**

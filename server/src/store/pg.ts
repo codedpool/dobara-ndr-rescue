@@ -3,7 +3,7 @@ import type { Db } from "../db/index.js";
 import { conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
 import {
   KeyedMutex, MAX_INBOX_ATTEMPTS,
-  type InboxRecord, type InboxStatus,
+  type InboxRecord, type InboxStatus, type StatsRow,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
 } from "./types.js";
 
@@ -100,6 +100,7 @@ export class PgStore implements Store {
     if (f.language) where.push(eq(conversations.language, f.language));
     if (f.outcome) where.push(eq(conversations.outcome, f.outcome));
     if (f.mode) where.push(eq(conversations.mode, f.mode));
+    if (f.source) where.push(eq(conversations.source, f.source));
     if (f.needsHuman !== undefined) where.push(eq(conversations.needsHuman, f.needsHuman));
     if (f.q) {
       const like = `%${escapeLike(f.q)}%`;
@@ -146,6 +147,32 @@ export class PgStore implements Store {
   async listMessages(conversationId: string) {
     const rows = await this.db.select().from(messages).where(eq(messages.conversationId, conversationId)).orderBy(asc(messages.id));
     return rows as MessageRecord[];
+  }
+
+  async lastMessages(conversationIds: string[]) {
+    const out = new Map<string, MessageRecord>();
+    if (!conversationIds.length) return out;
+    const rows = await this.db
+      .selectDistinctOn([messages.conversationId])
+      .from(messages)
+      .where(inArray(messages.conversationId, conversationIds))
+      .orderBy(messages.conversationId, desc(messages.id));
+    for (const r of rows) out.set(r.conversationId, r as MessageRecord);
+    return out;
+  }
+
+  async statsRows(f: { source?: string } = {}) {
+    const rows = await this.db
+      .select({
+        id: conversations.id, brand: conversations.brand, reasonCode: conversations.reasonCode, language: conversations.language,
+        status: conversations.status, outcome: conversations.outcome, needsHuman: conversations.needsHuman, source: conversations.source,
+        startedAt: conversations.startedAt, firstContactAt: conversations.firstContactAt, resolvedAt: conversations.resolvedAt,
+        sent: sql<number>`(select count(*)::int from ${messages} m where m.conversation_id = ${conversations.id} and m.role in ('agent', 'human'))`,
+        llmUsd: sql<string>`(select coalesce(sum(l.cost_usd), 0)::text from ${llmCalls} l where l.conversation_id = ${conversations.id})`,
+      })
+      .from(conversations)
+      .where(f.source ? eq(conversations.source, f.source) : undefined);
+    return rows.map((r) => ({ ...r, llmUsd: Number(r.llmUsd) })) as StatsRow[];
   }
 
   async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {

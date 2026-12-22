@@ -34,6 +34,12 @@ const schema = z.object({
   SEND_WINDOW_START: z.string().default("07:00"),
   SEND_WINDOW_END: z.string().default("21:00"),
   CONSOLE_PASSWORD: z.string().optional(),
+  // signs console sessions and customer chat links; random per boot when unset (sessions then end on restart)
+  SESSION_SECRET: z.string().optional(),
+  // cost model for "cost per rescued shipment" (assumptions, shown on the metrics page)
+  USD_INR: z.coerce.number().default(85),
+  MSG_COST_INR: z.coerce.number().default(0.12), // per outbound message, before GST
+  GST_RATE: z.coerce.number().default(0.18),
   POLL_INTERVAL_SEC: z.coerce.number().default(60),
   // extra TMS keys to poll, comma separated (TMS_API_KEY is always included)
   TMS_API_KEYS: z.string().optional(),

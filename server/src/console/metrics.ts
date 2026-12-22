@@ -1,0 +1,106 @@
+import type { StatsRow } from "../store/types.js";
+
+export interface CostModel {
+  usdInr: number;
+  msgCostInr: number;
+  gstRate: number;
+}
+
+export interface Breakdown {
+  key: string;
+  n: number;
+  rescued: number;
+}
+
+export interface Metrics {
+  conversations: number;
+  contacted: number;
+  /** Share of contacted customers whose first message went out within 30 minutes of the NDR reaching us. */
+  contactedWithin30Pct: number | null;
+  active: number;
+  resolved: number;
+  /** Customer-confirmed fix the TMS accepted: re-attempt booked, address corrected, or switched to prepaid. */
+  rescued: number;
+  rescuedPct: number | null;
+  rto: number;
+  optedOut: number;
+  noReply: number;
+  needsHuman: number;
+  /** Minutes from first contact to resolution. */
+  resolveMinutesMedian: number | null;
+  resolveMinutesP90: number | null;
+  cost: { llmInr: number; channelInr: number; totalInr: number; perRescuedInr: number | null; messagesSent: number; model: CostModel };
+  byLanguage: Breakdown[];
+  byReason: Breakdown[];
+  byBrand: Breakdown[];
+  byOutcome: { key: string; n: number }[];
+}
+
+const RESCUED = new Set(["reattempt", "address_update", "prepaid"]);
+export const isRescued = (outcome: string | null) => outcome !== null && RESCUED.has(outcome);
+
+function quantile(sorted: number[], q: number): number | null {
+  if (!sorted.length) return null;
+  const i = (sorted.length - 1) * q;
+  const lo = Math.floor(i);
+  const hi = Math.ceil(i);
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (i - lo);
+}
+
+const round = (n: number | null, d = 1) => (n === null ? null : Math.round(n * 10 ** d) / 10 ** d);
+
+function breakdown(rows: StatsRow[], key: (r: StatsRow) => string): Breakdown[] {
+  const m = new Map<string, Breakdown>();
+  for (const r of rows) {
+    const k = key(r);
+    const b = m.get(k) ?? { key: k, n: 0, rescued: 0 };
+    b.n++;
+    if (isRescued(r.outcome)) b.rescued++;
+    m.set(k, b);
+  }
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+
+export function computeMetrics(rows: StatsRow[], cost: CostModel): Metrics {
+  const contacted = rows.filter((r) => r.firstContactAt);
+  const within30 = contacted.filter((r) => r.firstContactAt!.getTime() - r.startedAt.getTime() <= 30 * 60_000).length;
+  const rescued = rows.filter((r) => isRescued(r.outcome)).length;
+  const durations = rows
+    .filter((r) => r.status === "resolved" && r.resolvedAt)
+    .map((r) => (r.resolvedAt!.getTime() - (r.firstContactAt ?? r.startedAt).getTime()) / 60_000)
+    .sort((a, b) => a - b);
+  const llmInr = rows.reduce((a, r) => a + r.llmUsd, 0) * cost.usdInr;
+  const messagesSent = rows.reduce((a, r) => a + r.sent, 0);
+  const channelInr = messagesSent * cost.msgCostInr * (1 + cost.gstRate);
+  const totalInr = llmInr + channelInr;
+  const outcomes = new Map<string, number>();
+  for (const r of rows) outcomes.set(r.outcome ?? "open", (outcomes.get(r.outcome ?? "open") ?? 0) + 1);
+
+  return {
+    conversations: rows.length,
+    contacted: contacted.length,
+    contactedWithin30Pct: contacted.length ? round((100 * within30) / contacted.length) : null,
+    active: rows.filter((r) => r.status === "active").length,
+    resolved: rows.filter((r) => r.status === "resolved").length,
+    rescued,
+    rescuedPct: contacted.length ? round((100 * rescued) / contacted.length) : null,
+    rto: rows.filter((r) => r.outcome === "rto").length,
+    optedOut: rows.filter((r) => r.status === "opted_out").length,
+    noReply: rows.filter((r) => r.status === "no_reply").length,
+    needsHuman: rows.filter((r) => r.needsHuman).length,
+    resolveMinutesMedian: round(quantile(durations, 0.5)),
+    resolveMinutesP90: round(quantile(durations, 0.9)),
+    cost: {
+      llmInr: round(llmInr, 2)!,
+      channelInr: round(channelInr, 2)!,
+      totalInr: round(totalInr, 2)!,
+      perRescuedInr: rescued ? round(totalInr / rescued, 2) : null,
+      messagesSent,
+      model: cost,
+    },
+    byLanguage: breakdown(rows, (r) => r.language ?? "not yet known"),
+    byReason: breakdown(rows, (r) => r.reasonCode),
+    byBrand: breakdown(rows, (r) => r.brand),
+    byOutcome: [...outcomes].map(([key, n]) => ({ key, n })).sort((a, b) => b.n - a.n),
+  };
+}

@@ -79,6 +79,7 @@ export class MemoryStore implements Store {
     if (f.language) rows = rows.filter((c) => c.language === f.language);
     if (f.outcome) rows = rows.filter((c) => c.outcome === f.outcome);
     if (f.mode) rows = rows.filter((c) => c.mode === f.mode);
+    if (f.source) rows = rows.filter((c) => c.source === f.source);
     if (f.needsHuman !== undefined) rows = rows.filter((c) => c.needsHuman === f.needsHuman);
     if (f.q) rows = rows.filter((c) => (c.awb + c.customerName + c.brand).toLowerCase().includes(f.q!.toLowerCase()));
     rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -105,6 +106,22 @@ export class MemoryStore implements Store {
   }
   async listMessages(conversationId: string) {
     return this.msgs.filter((m) => m.conversationId === conversationId);
+  }
+  async lastMessages(conversationIds: string[]) {
+    const want = new Set(conversationIds);
+    const out = new Map<string, MessageRecord>();
+    for (const m of this.msgs) if (want.has(m.conversationId)) out.set(m.conversationId, m);
+    return out;
+  }
+  async statsRows(f: { source?: string } = {}) {
+    return [...this.convs.values()]
+      .filter((c) => !f.source || c.source === f.source)
+      .map((c) => ({
+        id: c.id, brand: c.brand, reasonCode: c.reasonCode, language: c.language, status: c.status, outcome: c.outcome, needsHuman: c.needsHuman,
+        source: c.source, startedAt: c.startedAt, firstContactAt: c.firstContactAt, resolvedAt: c.resolvedAt,
+        sent: this.msgs.filter((m) => m.conversationId === c.id && (m.role === "agent" || m.role === "human")).length,
+        llmUsd: this.llm.filter((l) => l.conversationId === c.id).reduce((a, l) => a + l.costUsd, 0),
+      }));
   }
 
   async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {
