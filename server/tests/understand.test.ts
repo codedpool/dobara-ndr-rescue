@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState } from "../src/agent/dialogue.js";
-import { cleanField, costOf, fastConfirm, heuristicUnderstand, overBudget, seedLlmSpend, understand } from "../src/agent/understand.js";
+import { cleanField, costOf, reconcileIntent, fastConfirm, heuristicUnderstand, overBudget, seedLlmSpend, understand } from "../src/agent/understand.js";
 import type { DialogueState } from "../src/agent/types.js";
 
 const NOW = new Date("2026-12-21T04:30:00Z");
@@ -74,5 +74,15 @@ describe("spend cap", () => {
     expect(r.usage).toBeNull();
     expect(r.understanding.slot).toBe("morning");
     seedLlmSpend(0);
+  });
+});
+
+describe("reconcileIntent", () => {
+  it("an abusive 'stop bothering me' is abuse, not an opt-out, unless STOP is explicit", () => {
+    expect(reconcileIntent("तुम लोग बेकार हो, परेशान मत करो।", "opt_out")).toBe("abuse");
+    expect(reconcileIntent("you are useless idiots, don't bother me", "opt_out")).toBe("abuse");
+    expect(reconcileIntent("please don't disturb me anymore", "opt_out")).toBe("opt_out");
+    expect(reconcileIntent("STOP you idiots", "opt_out")).toBe("opt_out");
+    expect(reconcileIntent("kal subah", "info")).toBe("info");
   });
 });

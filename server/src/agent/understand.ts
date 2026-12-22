@@ -144,6 +144,15 @@ export function heuristicUnderstand(text: string, ctx: { now: Date; replyHint?: 
   };
 }
 
+/**
+ * Deterministic second opinion on the model's intent. The model sometimes reads an abusive "stop bothering me"
+ * as an opt-out; an opt-out writes to the TMS and ends the rescue, so without explicit STOP wording abuse wins.
+ */
+export function reconcileIntent(text: string, intent: Understanding["intent"]): Understanding["intent"] {
+  if (intent === "opt_out" && !isOptOut(text) && ABUSE.test(text.normalize("NFC"))) return "abuse";
+  return intent;
+}
+
 export interface UnderstandResult {
   understanding: Understanding;
   usage: Usage | null;
@@ -194,7 +203,7 @@ export async function understand(text: string, state: DialogueState, opts: { now
       };
       return {
         understanding: {
-          language: p.language, script: p.script, intent: p.intent, datePhrase: fix(p.date_phrase), slot: p.slot, anyTime: p.any_time,
+          language: p.language, script: p.script, intent: reconcileIntent(text, p.intent), datePhrase: fix(p.date_phrase), slot: p.slot, anyTime: p.any_time,
           line1: fix(p.line1), landmark: fix(p.landmark), pincode: fix(p.pincode), confidence: p.confidence,
         },
         usage: { model, promptTokens: prompt, cachedTokens: cached, completionTokens: completion, costUsd: costOf(model, prompt, cached, completion), latencyMs: Date.now() - started },

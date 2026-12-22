@@ -35,6 +35,8 @@ export class FakeTms {
   readonly requestTimes: number[] = [];
   requestCount = 0;
   idempotency = true;
+  /** Pincodes that are well-formed but outside the courier's network. */
+  readonly unserviceable = new Set<string>();
   private faults: Fault[] = [];
   private keyStore = new Map<string, unknown>();
   private ships = new Map<string, Ship>();
@@ -146,7 +148,8 @@ export class FakeTms {
       if (!s) return this.send(res, 404, { error: { code: "NOT_FOUND", message: "No such shipment" } });
       out = s;
     } else if (req.method === "GET" && resource === "pincodes") {
-      out = { pincode: awb, valid: /^\d{6}$/.test(awb ?? ""), serviceable: awb === "400013" };
+      const valid = /^[1-9]\d{5}$/.test(awb ?? "");
+      out = { pincode: awb, valid, serviceable: valid && !this.unserviceable.has(awb ?? "") };
     } else if (req.method === "POST" && resource === "shipments") {
       const s = this.ships.get(awb ?? "");
       if (!s) return this.send(res, 404, { error: { code: "NOT_FOUND", message: "No such shipment" } });
