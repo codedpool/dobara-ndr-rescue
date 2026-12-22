@@ -40,6 +40,9 @@ export class FakeTms {
   private faults: Fault[] = [];
   private keyStore = new Map<string, unknown>();
   private ships = new Map<string, Ship>();
+  /** NDR fields for shipments made through POST /v1/sandbox/ndr. */
+  private ndrMeta = new Map<string, Record<string, unknown>>();
+  sandboxCreated = 0;
   private total: number;
 
   constructor(totalNdr = 120) {
@@ -141,8 +144,27 @@ export class FakeTms {
         customer: { name: "Test Customer", phone: "9876543210", preferred_language: null },
         address: s.address,
         items: [{ sku: "S1", name: "Thing", qty: 1 }],
+        ...this.ndrMeta.get(s.awb),
       }));
       out = { data: slice, page, per_page: perPage, total: all.length, next_page: page * perPage < all.length ? page + 1 : null };
+    } else if (req.method === "POST" && resource === "sandbox" && awb === "ndr") {
+      const n = this.sandboxCreated++;
+      const newAwb = `SBX${String(n).padStart(5, "0")}`;
+      this.ships.set(newAwb, {
+        awb: newAwb, status: "NDR", next_attempt: null, address: { line1: "108, Civil Lines", city: "Mumbai", pincode: "400013" },
+        payment_mode: "COD", payment_link: null, opted_out: false,
+        timeline: [{ at: new Date().toISOString(), event: "DELIVERY_FAILED", detail: String(body.reason_code) }],
+      });
+      const meta = {
+        ndr_id: `NDR-SBX-${n}`, brand: "Wakefit", reason_code: String(body.reason_code ?? "CUSTOMER_NOT_REACHABLE"),
+        customer: { name: String(body.customer_name ?? "Test Customer"), phone: "9167021521", preferred_language: (body.language as string | undefined) ?? null },
+      };
+      this.ndrMeta.set(newAwb, meta);
+      out = {
+        awb: newAwb, courier_remark: "Phone switched off, no answer at door", attempt_no: 1, attempted_at: new Date().toISOString(), payment_mode: "COD",
+        cod_amount: 899, address: this.ships.get(newAwb)!.address, items: [], ...meta,
+      };
+      if (key && this.idempotency) this.keyStore.set(key, out);
     } else if (req.method === "GET" && resource === "shipments") {
       const s = this.ships.get(awb ?? "");
       if (!s) return this.send(res, 404, { error: { code: "NOT_FOUND", message: "No such shipment" } });

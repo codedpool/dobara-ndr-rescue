@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { limiterFor, Priority, type SlidingWindowLimiter } from "./limiter.js";
 import {
+  ndrEventSchema,
   ndrPageSchema,
   pincodeSchema,
   shipmentSchema,
@@ -216,6 +217,15 @@ export class TmsClient {
       path: `/v1/pincodes/${encodeURIComponent(pincode)}`,
       priority,
     });
+    return data;
+  }
+
+  /**
+   * Sandbox only: create a fresh NDR (copies the sandbox's seed shipment). Used by the public demo.
+   * Carries an Idempotency-Key so a retried create does not make a second NDR if the sandbox honours it.
+   */
+  async createSandboxNdr(body: { reason_code: string; language?: string; customer_name?: string }, idemKey: string): Promise<NdrEvent> {
+    const { data } = await this.request(ndrEventSchema, { method: "POST", path: "/v1/sandbox/ndr", body, idemKey, priority: Priority.chat });
     return data;
   }
 

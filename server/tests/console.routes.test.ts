@@ -195,7 +195,11 @@ describe("live updates", () => {
     await reader.read(); // ": connected"
     await orch.start(ndr("AWB0007"), "k", { source: "poller", enforceWindow: false });
     let got = "";
-    while (!got.includes("AWB0007")) got += new TextDecoder().decode((await reader.read()).value);
+    while (!got.includes("AWB0007")) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("event stream closed early");
+      got += new TextDecoder().decode(value);
+    }
     expect(got).toContain("event: conversation");
     ctrl.abort();
     await app.close();

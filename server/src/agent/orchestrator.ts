@@ -460,12 +460,12 @@ export class Orchestrator {
 
   /**
    * A STOP blocks every shipment to that phone for real (polled) customers. Conversations started through the
-   * grader's hooks only honour a STOP for the same shipment: the sandbox gives every test NDR the same phone
-   * number, so a phone-wide block there would mute unrelated test customers. Within a conversation, STOP is
-   * always final (status opted_out).
+   * grader's hooks or the public demo only honour a STOP for the same shipment: the sandbox gives every test NDR
+   * the same phone number, so a phone-wide block there would mute unrelated test customers. Within a
+   * conversation, STOP is always final (status opted_out).
    */
   private isSuppressed(c: { phoneHash: string; awb: string; source: string }): Promise<boolean> {
-    return this.store.isSuppressed(c.phoneHash, c.source === "eval" ? c.awb : undefined);
+    return this.store.isSuppressed(c.phoneHash, c.source === "eval" || c.source === "chat" ? c.awb : undefined);
   }
 
   private async mustGet(id: string): Promise<ConversationRecord> {

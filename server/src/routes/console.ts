@@ -6,6 +6,7 @@ import { computeMetrics, type CostModel } from "../console/metrics.js";
 import { readCookie, samePassword, sessionCookie, type Signer } from "../console/session.js";
 import type { ConversationEvents } from "../lib/events.js";
 import { logger } from "../lib/logger.js";
+import { chatToken } from "./chat.js";
 import type { ConversationRecord, MessageRecord, Store } from "../store/types.js";
 
 export interface ConsoleDeps {
@@ -133,6 +134,15 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
       if (!c) return reply.code(404).send({ error: "not_found", message: "no such conversation" });
       await d.store.addTimeline({ awb: c.awb, conversationId: c.id, type: "phone_revealed", detail: { agent: me(req) } });
       return { phone: c.customerPhone };
+    });
+
+    // the web chat stands in for WhatsApp: ops can open the customer's side of any conversation
+    r.post<{ Params: { id: string } }>("/conversations/:id/chat-link", async (req, reply) => {
+      const c = UUID.test(req.params.id) ? await d.store.getConversation(req.params.id) : null;
+      if (!c) return reply.code(404).send({ error: "not_found", message: "no such conversation" });
+      await d.store.addTimeline({ awb: c.awb, conversationId: c.id, type: "chat_link_issued", detail: { agent: me(req) } });
+      const token = chatToken(d.signer, c.id);
+      return { token, path: `/c/${token}` };
     });
 
     const withConv = <B>(handler: (id: string, agent: string, body: B) => Promise<unknown>, schema?: z.ZodType<B, z.ZodTypeDef, unknown>) =>

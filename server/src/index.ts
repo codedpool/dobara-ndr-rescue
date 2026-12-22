@@ -46,6 +46,8 @@ const app = await buildApp({
     events, signer, password: config.CONSOLE_PASSWORD, llmBudgetUsd: config.LLM_BUDGET_USD, secureCookies: process.env.NODE_ENV === "production",
     cost: { usdInr: config.USD_INR, msgCostInr: config.MSG_COST_INR, gstRate: config.GST_RATE },
   },
+  chat: { events, signer, demoApiKey: config.DEMO_ENABLED ? config.TMS_API_KEY : undefined },
+  trustProxy: config.TRUST_PROXY,
 });
 
 const stop = async (signal: string) => {

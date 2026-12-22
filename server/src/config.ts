@@ -40,6 +40,10 @@ const schema = z.object({
   USD_INR: z.coerce.number().default(85),
   MSG_COST_INR: z.coerce.number().default(0.12), // per outbound message, before GST
   GST_RATE: z.coerce.number().default(0.18),
+  // public demo: visitors can create a sandbox NDR and chat with the agent as the customer
+  DEMO_ENABLED: flag(true),
+  // read the visitor's IP from X-Forwarded-For (set when running behind Render's proxy)
+  TRUST_PROXY: flag(false),
   POLL_INTERVAL_SEC: z.coerce.number().default(60),
   // extra TMS keys to poll, comma separated (TMS_API_KEY is always included)
   TMS_API_KEYS: z.string().optional(),
