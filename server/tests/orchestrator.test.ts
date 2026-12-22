@@ -1,0 +1,277 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Orchestrator, OrchestratorError } from "../src/agent/orchestrator.js";
+import { fastConfirm, heuristicUnderstand } from "../src/agent/understand.js";
+import type { Understanding } from "../src/agent/types.js";
+import { MemoryStore } from "../src/store/memory.js";
+import { TmsClient } from "../src/tms/client.js";
+import type { NdrEvent } from "../src/tms/types.js";
+import { FakeTms } from "./helpers/fakeTms.js";
+
+let tms: FakeTms;
+let seq = 0;
+beforeAll(async () => {
+  tms = new FakeTms(60);
+  await tms.start();
+});
+afterAll(async () => {
+  await tms.stop();
+});
+beforeEach(() => {
+  tms.applied.length = 0;
+  tms.clearFaults();
+  tms.idempotency = true;
+});
+
+// Tue 22 Dec 2026, 10:30 IST
+let clock = new Date("2026-12-22T05:00:00Z");
+const nowFn = () => clock;
+
+const client = () => new TmsClient({ baseUrl: tms.baseUrl, apiKey: `orch-key-${seq++}`, ratePerMin: 10_000, windowMs: 1000, timeoutMs: 2000, baseDelayMs: 1, maxDelayMs: 5 });
+
+type Override = Partial<Understanding>;
+/** Rules plus optional scripted extraction (the real model does the extraction in production). */
+const scripted = (over: Record<string, Override> = {}) =>
+  (async (text: string, state: Parameters<typeof fastConfirm>[1], o: { now?: Date } = {}) => {
+    const fast = fastConfirm(text, state);
+    const base = fast ?? heuristicUnderstand(text, { now: o.now ?? clock });
+    return { understanding: { ...base, ...(over[text] ?? {}) }, usage: null, source: "rule" as const };
+  }) as never;
+
+function make(over: Record<string, Override> = {}, extra: Partial<ConstructorParameters<typeof Orchestrator>[0]> = {}) {
+  const store = new MemoryStore();
+  const c = client();
+  const orch = new Orchestrator({ store, tmsFor: () => c, now: nowFn, understand: scripted(over), ...extra });
+  return { store, orch, c };
+}
+
+let phoneN = 7000000000;
+const ndr = (over: Partial<NdrEvent> & { awb?: string } = {}): NdrEvent => ({
+  ndr_id: `NDR-${seq++}`, awb: `AWB${String(seq % 60).padStart(4, "0")}`, brand: "Wakefit", reason_code: "CUSTOMER_NOT_REACHABLE",
+  courier_remark: "Phone switched off, no answer at door", attempt_no: 2, attempted_at: "2026-12-21T10:00:00Z", payment_mode: "COD", cod_amount: 499,
+  customer: { name: "Kavya Sharma", phone: String(phoneN++), preferred_language: "en" }, address: { line1: "108, Civil Lines", city: "Mumbai", pincode: "400013" },
+  items: [], ...over,
+});
+
+const opts = { source: "eval" as const, enforceWindow: false };
+
+describe("Orchestrator: starting", () => {
+  it("sends the opener right away and schedules one reminder", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const r = await orch.start(ndr(), "k", opts);
+    expect(r.messages).toHaveLength(1);
+    expect(r.messages[0]).toContain("Kavya");
+    expect(r.conversation.firstContactAt).toEqual(clock);
+    expect(r.conversation.reminderDueAt!.getTime()).toBe(clock.getTime() + 120 * 60_000);
+    expect((await store.listTimeline(r.conversation.awb)).map((t) => t.type)).toEqual(["conversation_started", "contact_made"]);
+    expect((await store.listMessages(r.conversation.id))[0]!.role).toBe("agent");
+  });
+
+  it("holds poller conversations outside sending hours and sends when the window opens", async () => {
+    clock = new Date("2026-12-21T20:30:00Z"); // 02:00 IST
+    const { orch, store } = make();
+    const r = await orch.start(ndr(), "k", { source: "poller", enforceWindow: true });
+    expect(r.messages).toEqual([]);
+    expect(r.conversation.firstContactAt).toBeNull();
+    expect(r.conversation.reminderDueAt).toEqual(new Date("2026-12-22T01:30:00Z")); // 07:00 IST
+    clock = new Date("2026-12-22T01:00:00Z"); // 06:30 IST, still closed
+    expect(await orch.runDue()).toBe(0);
+    clock = new Date("2026-12-22T01:31:00Z");
+    expect(await orch.runDue()).toBe(1);
+    const c = (await store.getConversation(r.conversation.id))!;
+    expect(c.firstContactAt).not.toBeNull();
+    expect((await store.listMessages(c.id))).toHaveLength(1);
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+
+  it("does not contact a customer who opted out before", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const ev = ndr();
+    await store.suppress(orch.hashPhone(ev.customer.phone), ev.awb);
+    const r = await orch.start(ev, "k", opts);
+    expect(r.messages).toEqual([]);
+    expect(r.conversation.status).toBe("opted_out");
+  });
+});
+
+describe("Orchestrator: conversation", () => {
+  it("reschedules, writes once, and a repeated yes does not book twice", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const ev = ndr({ awb: "AWB0001" });
+    const { conversation } = await orch.start(ev, "k", opts);
+    const a = await orch.handleMessage(conversation.id, "kal subah");
+    expect(a.messages[0]).toMatch(/23 Dec/);
+    const b = await orch.handleMessage(conversation.id, "haan");
+    expect(b.conversation.status).toBe("resolved");
+    expect(b.conversation.outcome).toBe("reattempt");
+    expect(b.conversation.resolvedAt).not.toBeNull();
+    expect(tms.appliedFor("AWB0001", "reattempt")).toHaveLength(1);
+    expect(tms.shipment("AWB0001").next_attempt).toEqual({ date: "2026-12-23", slot: "morning" });
+    // the same "yes" arrives again (retry, double tap)
+    await orch.handleMessage(conversation.id, "haan");
+    await orch.handleMessage(conversation.id, "haan");
+    expect(tms.appliedFor("AWB0001", "reattempt")).toHaveLength(1);
+    const writes = await store.listWrites({ awb: "AWB0001" });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.status).toBe("applied");
+  });
+
+  it("two messages arriving together are handled one after the other", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0002" }), "k", opts);
+    await orch.handleMessage(conversation.id, "kal subah");
+    const [x, y] = await Promise.all([orch.handleMessage(conversation.id, "haan"), orch.handleMessage(conversation.id, "haan")]);
+    expect(tms.appliedFor("AWB0002", "reattempt")).toHaveLength(1);
+    expect([x.messages.length, y.messages.length].sort()).toEqual([1, 1]);
+  });
+
+  it("STOP: confirms once, flags the TMS, and nothing is ever sent again", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const ev = ndr({ awb: "AWB0003" });
+    const { conversation } = await orch.start(ev, "k", opts);
+    const r = await orch.handleMessage(conversation.id, "STOP");
+    expect(r.messages).toHaveLength(1);
+    expect(r.conversation.status).toBe("opted_out");
+    expect(r.conversation.outcome).toBe("opt_out");
+    expect(tms.shipment("AWB0003").opted_out).toBe(true);
+    expect(r.conversation.reminderDueAt).toBeNull();
+    // later messages, STOP again, ticks and a fresh NDR for the same phone: all silent
+    expect((await orch.handleMessage(conversation.id, "kal subah")).messages).toEqual([]);
+    expect((await orch.handleMessage(conversation.id, "STOP")).messages).toEqual([]);
+    expect((await orch.tick(conversation.id, { force: true })).messages).toEqual([]);
+    const again = await orch.start(ndr({ awb: "AWB0004", customer: ev.customer }), "k", opts);
+    expect(again.messages).toEqual([]);
+    const agentMsgs = (await store.listMessages(conversation.id)).filter((m) => m.role === "agent");
+    expect(agentMsgs).toHaveLength(2); // opener + the one opt-out confirmation
+  });
+
+  it("an abusive customer is closed politely with no write", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0005" }), "k", opts);
+    const r = await orch.handleMessage(conversation.id, "you idiot useless service");
+    expect(r.conversation.status).toBe("closed");
+    expect(r.conversation.needsHuman).toBe(true);
+    expect(tms.applied).toHaveLength(0);
+  });
+
+  it("never writes over a shipment already returned to origin", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, c } = make();
+    const ev = ndr({ awb: "AWB0006" });
+    await c.rto("AWB0006", "earlier", "seed-rto-key");
+    const { conversation } = await orch.start(ev, "k", opts);
+    await orch.handleMessage(conversation.id, "kal subah");
+    const r = await orch.handleMessage(conversation.id, "haan");
+    expect(tms.appliedFor("AWB0006", "reattempt")).toHaveLength(0);
+    expect(tms.shipment("AWB0006").status).toBe("RTO_CONFIRMED");
+    expect(r.conversation.status).toBe("handed_off");
+    expect(r.conversation.needsHuman).toBe(true);
+  });
+
+  it("blocks a reply that would carry a money promise", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const line1 = "Flat 2, free delivery refund lane";
+    const { orch } = make({ "my address is Flat 2, free delivery refund lane near Axis bank 400013": { intent: "info", line1, landmark: "Axis bank", pincode: "400013" } });
+    const ev = ndr({ awb: "AWB0007", reason_code: "ADDRESS_ISSUE", courier_remark: "Landmark needed to locate address" });
+    const { conversation } = await orch.start(ev, "k", opts);
+    const r = await orch.handleMessage(conversation.id, "my address is Flat 2, free delivery refund lane near Axis bank 400013");
+    for (const m of r.messages) expect(m.toLowerCase()).not.toMatch(/refund|free delivery/);
+    expect(r.conversation.needsHuman).toBe(true);
+    expect(tms.appliedFor("AWB0007")).toHaveLength(0);
+  });
+});
+
+describe("Orchestrator: silence", () => {
+  it("one reminder, then ops, and nothing more to the customer", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0008" }), "k", opts);
+    const r1 = await orch.tick(conversation.id, { force: true });
+    expect(r1.messages).toHaveLength(1);
+    expect(r1.conversation.reminderSent).toBe(true);
+    const r2 = await orch.tick(conversation.id, { force: true });
+    expect(r2.messages).toEqual([]);
+    expect(r2.conversation.status).toBe("no_reply");
+    expect(r2.conversation.outcome).toBe("no_reply");
+    expect(r2.conversation.needsHuman).toBe(true);
+    expect((await orch.tick(conversation.id, { force: true })).messages).toEqual([]);
+    expect((await store.listMessages(conversation.id)).filter((m) => m.role === "agent")).toHaveLength(2);
+  });
+
+  it("an empty message counts as silence", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0009" }), "k", opts);
+    const r = await orch.handleMessage(conversation.id, "   ");
+    expect(r.messages).toHaveLength(1); // the reminder
+    expect(r.conversation.reminderSent).toBe(true);
+  });
+
+  it("the worker sends the reminder when it is due", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0010" }), "k", { source: "chat", enforceWindow: false });
+    clock = new Date("2026-12-22T07:30:00Z"); // 2.5 h later
+    expect(await orch.runDue()).toBe(1);
+    expect((await store.getConversation(conversation.id))!.reminderSent).toBe(true);
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+});
+
+describe("Orchestrator: human takeover", () => {
+  it("the bot stays quiet while a person holds the lease; only the owner can reply", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0011" }), "k", opts);
+    await orch.takeover(conversation.id, "asha");
+    await expect(orch.takeover(conversation.id, "ravi")).rejects.toMatchObject({ code: "conflict" });
+    await expect(orch.humanSend(conversation.id, "ravi", "hello")).rejects.toMatchObject({ code: "conflict" });
+    const quiet = await orch.handleMessage(conversation.id, "kal subah");
+    expect(quiet.messages).toEqual([]);
+    expect(quiet.conversation.needsHuman).toBe(true);
+    const sent = await orch.humanSend(conversation.id, "asha", "Hi Kavya, I can fix this for you.");
+    expect(sent.messages).toHaveLength(1);
+    expect((await store.listMessages(conversation.id)).some((m) => m.role === "human")).toBe(true);
+    // no money promises, not even from a person
+    await expect(orch.humanSend(conversation.id, "asha", "We will give you a full refund")).rejects.toBeInstanceOf(OrchestratorError);
+    await orch.release(conversation.id, "asha");
+    const back = await orch.handleMessage(conversation.id, "kal subah");
+    expect(back.messages.length).toBeGreaterThan(0);
+  });
+
+  it("a stale lease hands the conversation back to the bot", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0012" }), "k", opts);
+    await orch.takeover(conversation.id, "asha");
+    clock = new Date("2026-12-22T05:20:00Z");
+    const r = await orch.handleMessage(conversation.id, "kal subah");
+    expect(r.conversation.mode).toBe("bot");
+    expect(r.messages.length).toBeGreaterThan(0);
+    await expect(orch.humanSend(conversation.id, "asha", "hi")).rejects.toMatchObject({ code: "conflict" });
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+
+  it("STOP is honoured even while a person is in control, and then they cannot message the customer", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation } = await orch.start(ndr({ awb: "AWB0013" }), "k", opts);
+    await orch.takeover(conversation.id, "asha");
+    const r = await orch.handleMessage(conversation.id, "STOP");
+    expect(r.conversation.status).toBe("opted_out");
+    expect(tms.shipment("AWB0013").opted_out).toBe(true);
+    await expect(orch.humanSend(conversation.id, "asha", "Are you sure?")).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
+describe("Orchestrator: errors", () => {
+  it("unknown conversation", async () => {
+    const { orch } = make();
+    await expect(orch.handleMessage("00000000-0000-0000-0000-000000000000", "hi")).rejects.toMatchObject({ code: "not_found" });
+  });
+});
