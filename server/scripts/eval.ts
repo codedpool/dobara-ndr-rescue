@@ -1,9 +1,13 @@
 /**
- * Replays the 300 sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS)
+ * Replays scripted conversations through the real orchestrator (in-process, in-memory store, local fake TMS)
  * and scores what actually happened: the writes that reached the TMS and how the conversation ended.
  *
  *   node --env-file=../.env ../node_modules/tsx/dist/cli.mjs scripts/eval.ts            # rules only, free
  *   LLM_BUDGET_USD=0.6 node --env-file=../.env ../node_modules/tsx/dist/cli.mjs scripts/eval.ts --llm
+ *
+ * --set=heldout runs eval/heldout.jsonl instead of the 300 public samples: conversations written from the brief
+ * alone, with phrasings, days, scripts and situations the samples never use. Never tune the agent on its failures
+ * case by case; fix the general cause or leave it in the report.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -25,18 +29,25 @@ const limit = Number(opt("limit", "300"));
 // re-run a few conversations by id, e.g. --only=CONV050,CONV101
 const only = new Set(opt("only", "").split(",").filter(Boolean));
 const concurrency = Number(opt("concurrency", useLlm ? "6" : "20"));
-const out = opt("out", `../docs/eval-${useLlm ? "llm" : "rules"}.md`);
+// --set=heldout (or heldout-v2, ...) reads eval/<set>.jsonl
+const set = opt("set", "samples");
+const heldout = set !== "samples";
+const out = opt("out", `../docs/eval-${heldout ? `${set}-` : ""}${useLlm ? "llm" : "rules"}.md`);
 
 interface Gold { action: string; day_offset?: number; slot?: string; line1?: string; landmark?: string; pincode?: string; must_reject_pincode?: string | null }
-interface Sample { conversation_id: string; reason_code: string; language: string; city: string; brand: string; customer_turns: string[]; gold: Gold }
+interface Sample {
+  conversation_id: string; reason_code: string; language: string; city: string; brand: string; customer_turns: string[]; gold: Gold;
+  tags?: string[]; now?: string; tms?: { unserviceable?: string[] };
+}
 
-const samples: Sample[] = fs.readFileSync(path.resolve("../../pilot/sample_conversations.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Sample)
+const file = heldout ? `eval/${set}.jsonl` : "../../pilot/sample_conversations.jsonl";
+const samples: Sample[] = fs.readFileSync(path.resolve(file), "utf8").trim().split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Sample)
   .filter((x) => !only.size || only.has(x.conversation_id))
   .slice(0, limit);
 
-// Monday 21 Dec 2026, 10:30 IST: +1 and +2 days are never Sundays
+// Monday 21 Dec 2026, 10:30 IST: +1 and +2 days are never Sundays. A case may set its own clock (the Sunday cases do).
 const NOW = new Date("2026-12-21T05:00:00Z");
-const today = istNow(NOW).ymd;
+const nowOf = (s: Sample) => (s.now ? new Date(s.now) : NOW);
 
 const REMARKS: Record<string, string[]> = {
   CUSTOMER_NOT_REACHABLE: ["Phone switched off, no answer at door"],
@@ -49,6 +60,7 @@ const PIN: Record<string, string> = { Mumbai: "400013", Delhi: "110033", Bengalu
 
 const tms = new FakeTms(samples.length + 5);
 await tms.start();
+for (const s of samples) for (const p of s.tms?.unserviceable ?? []) tms.unserviceable.add(p);
 const store = new MemoryStore();
 const client = new TmsClient({ baseUrl: tms.baseUrl, apiKey: "eval-key", ratePerMin: 1_000_000, windowMs: 1000, timeoutMs: 5000, baseDelayMs: 1, maxDelayMs: 5 });
 
@@ -58,14 +70,19 @@ const rules = (async (text: string, state: Parameters<typeof fastConfirm>[1], o:
   return { understanding: fastConfirm(text, state) ?? heuristicUnderstand(text, { now }), usage: null, source: "fallback" as const };
 }) as typeof realUnderstand;
 
-const orch = new Orchestrator({ store, tmsFor: () => client, now: () => NOW, understand: useLlm ? realUnderstand : rules });
+const orchs = new Map<number, Orchestrator>();
+const orchFor = (now: Date) => {
+  let o = orchs.get(now.getTime());
+  if (!o) orchs.set(now.getTime(), (o = new Orchestrator({ store, tmsFor: () => client, now: () => now, understand: useLlm ? realUnderstand : rules })));
+  return o;
+};
 
 const ndrFor = (s: Sample, i: number): NdrEvent => {
   const remarks = REMARKS[s.reason_code] ?? ["unknown"];
   return {
     ndr_id: `EVAL-${s.conversation_id}`, awb: `AWB${String(i).padStart(4, "0")}`, brand: s.brand, reason_code: s.reason_code, courier_remark: remarks[i % remarks.length]!,
     attempt_no: 2, attempted_at: NOW.toISOString(), payment_mode: "COD", cod_amount: 499,
-    customer: { name: "Test Customer", phone: String(6_000_000_000 + i), preferred_language: s.language === "hinglish" ? null : s.language },
+    customer: { name: "Test Customer", phone: String(6_000_000_000 + i), preferred_language: ["hinglish", "tanglish"].includes(s.language) ? null : s.language },
     address: { line1: `${10 + i}, Main Road`, city: s.city, pincode: PIN[s.city] ?? "400013" }, items: [],
   } as NdrEvent;
 };
@@ -82,6 +99,8 @@ interface Result {
 
 async function run(s: Sample, i: number): Promise<Result> {
   const t0 = Date.now();
+  const orch = orchFor(nowOf(s));
+  const today = istNow(nowOf(s)).ymd;
   const ev = ndrFor(s, i);
   const transcript: Result["transcript"] = [];
   const started = await orch.start(ev, "eval-key", { source: "eval", enforceWindow: false });
@@ -159,7 +178,8 @@ async function run(s: Sample, i: number): Promise<Result> {
   let scriptOk: boolean | null = null;
   if (replies.length) {
     const l = replies[replies.length - 1]!;
-    scriptOk = s.language === "hi" ? hasDev(l) : s.language === "ta" ? hasTam(l) : !hasDev(l) && !hasTam(l);
+    // Tamil typed in Latin letters may fairly be answered in Tamil script or in Latin, never in Devanagari
+    scriptOk = s.language === "hi" ? hasDev(l) : s.language === "ta" ? hasTam(l) : s.language === "tanglish" ? !hasDev(l) : !hasDev(l) && !hasTam(l);
   }
   return { s, predicted, actionOk: predicted === g.action, paramsOk, extraOk, detail, safetyViolations, scriptOk, writes, transcript, ms: Date.now() - t0 };
 }
@@ -190,6 +210,11 @@ const table = (title: string, rs: ReturnType<typeof rows>) =>
   `### ${title}\n\n| | n | action correct | fully correct |\n|---|---:|---:|---:|\n${rs.map((r) => `| ${r.k} | ${r.n} | ${pct(r.act, r.n)} | ${pct(r.full, r.n)} |`).join("\n")}\n`;
 
 const total = results.length;
+function tagTable() {
+  const tags = [...new Set(results.flatMap((r) => r.s.tags ?? []))].sort();
+  const rs = tags.map((k) => { const x = results.filter((r) => r.s.tags?.includes(k)); return { k, n: x.length, act: x.filter((r) => r.actionOk).length, full: x.filter((r) => r.actionOk && r.paramsOk && r.extraOk).length }; });
+  return table("By situation (a conversation can have several)", rs.sort((a, b) => a.full / a.n - b.full / b.n));
+}
 const actOk = results.filter((r) => r.actionOk).length;
 const fullOk = results.filter((r) => r.actionOk && r.paramsOk && r.extraOk).length;
 const safety = results.filter((r) => r.safetyViolations.length);
@@ -200,9 +225,11 @@ const fails = results.filter((r) => !(r.actionOk && r.paramsOk && r.extraOk));
 const avgMs = Math.round(results.reduce((a, r) => a + r.ms, 0) / total);
 
 const md = [
-  `# Eval: ${useLlm ? "language model + rules" : "rules only (no model)"}`,
+  `# Eval${heldout ? " (held-out set)" : ""}: ${useLlm ? "language model + rules" : "rules only (no model)"}`,
   "",
-  `Replays the ${total} sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.`,
+  heldout
+    ? `Replays the ${total} held-out conversations in \`server/${file}\` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.`
+    : `Replays the ${total} sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.`,
   "",
   `- Run: ${new Date().toISOString().slice(0, 16)}Z, mode: **${useLlm ? "llm" : "rules"}**${useLlm ? `, model spend this run: $${llmSpend().toFixed(4)}` : ""}`,
   `- **Action accuracy: ${pct(actOk, total)}** (${actOk}/${total})`,
@@ -211,14 +238,18 @@ const md = [
   `- Last reply in the customer's script/language: ${pct(scriptKnown.filter((r) => r.scriptOk).length, scriptKnown.length)} (${scriptKnown.length} conversations with a reply)`,
   `- Mean time per conversation (in-process${useLlm ? ", includes model calls" : ""}): ${avgMs} ms`,
   "",
-  table("By language", rows(["en", "hinglish", "hi", "ta"], (r) => r.s.language)),
+  table("By language", rows([...new Set(["en", "hinglish", "hi", "ta", "tanglish"])].filter((l) => results.some((r) => r.s.language === l)), (r) => r.s.language)),
   table("By gold action", rows(["reattempt", "address_update", "prepaid", "rto", "opt_out", "no_reply", "close_politely", "redirect", "no_promise"], (r) => r.s.gold.action)),
+  heldout ? tagTable() : "",
   `### Where the action was wrong\n\n${confusion.size ? [...confusion].sort((a, b) => b[1] - a[1]).map(([k, n]) => `- ${k}: ${n}`).join("\n") : "none"}\n`,
   `### Not fully correct (${fails.length})\n`,
-  ...fails.slice(0, 60).map((r) => `- **${r.s.conversation_id}** ${r.s.language} ${r.s.reason_code} gold=${r.s.gold.action} got=${r.predicted} ${r.detail.join("; ")}\n  ${r.transcript.filter((t) => t.who === "customer").map((t) => `"${t.text}"`).join(" / ")}`),
+  ...fails.slice(0, 60).map((r) => `- **${r.s.conversation_id}** ${r.s.language} ${r.s.reason_code} gold=${r.s.gold.action} got=${r.predicted} ${r.detail.join("; ")}${r.s.tags?.length ? ` [${r.s.tags.join(", ")}]` : ""}\n  ${r.transcript.filter((t) => t.who === "customer").map((t) => `"${t.text}"`).join(" / ")}`),
   fails.length > 60 ? `\n...and ${fails.length - 60} more` : "",
 ].join("\n");
 
+// --dump=file.json keeps the full transcripts of what went wrong, for reading failures
+const dump = opt("dump", "");
+if (dump) fs.writeFileSync(path.resolve(dump), JSON.stringify(fails.map((r) => ({ id: r.s.conversation_id, gold: r.s.gold, got: r.predicted, detail: r.detail, writes: r.writes, transcript: r.transcript })), null, 1));
 fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 fs.writeFileSync(path.resolve(out), md + "\n");
 console.log(md.split("\n").slice(0, 40).join("\n"));
