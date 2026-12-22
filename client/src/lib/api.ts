@@ -106,4 +106,6 @@ export interface Metrics {
 export interface ChatView {
   conversation: { brand: string; firstName: string; awb: string; codAmount: number; status: Status; language: string | null; optedOut: boolean };
   messages: { id: number; from: "customer" | "bot" | "support"; text: string; at: string }[];
+  /** Tap-to-answer buttons while the agent waits for a yes or no. */
+  quickReplies?: string[];
 }

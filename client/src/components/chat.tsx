@@ -1,0 +1,63 @@
+import type { ReactNode } from "react";
+import { clock } from "../lib/words";
+
+/** Calendar day in IST, for grouping messages under a date chip. */
+const istDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+export function dayChip(iso: string, now = new Date()): string {
+  const d = istDay(new Date(iso));
+  if (d === istDay(now)) return "Today";
+  if (d === istDay(new Date(now.getTime() - 86_400_000))) return "Yesterday";
+  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" });
+}
+
+export function ChatHeader({ title, status, initial }: { title: string; status: ReactNode; initial: string }) {
+  return (
+    <header className="wa-head">
+      <span className="wa-avatar" aria-hidden="true">{initial}</span>
+      <div className="wa-head-text">
+        <h1>{title}</h1>
+        <p aria-live="polite">{status}</p>
+      </div>
+    </header>
+  );
+}
+
+export type Tick = "sending" | "sent" | "read";
+
+function TickIcon({ tick }: { tick: Tick }) {
+  if (tick === "sending") {
+    return (
+      <svg className="wa-tick" data-tick="sending" viewBox="0 0 16 16" width="14" height="14" aria-label="Sending">
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8 4.5V8l2.2 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="wa-tick" data-tick={tick} viewBox="0 0 18 12" width="17" height="12" aria-label={tick === "read" ? "Read" : "Sent"}>
+      <path d="M1 6.5 4.5 10 11 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      {tick === "read" && <path d="M7.5 9.2 8.5 10 15 2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
+  );
+}
+
+/** One bubble. `tail` marks the first message of a run from the same side. */
+export function Bubble({ side, tail, who, text, at, tick }: {
+  side: "in" | "out"; tail: boolean; who?: string; text: string; at?: string; tick?: Tick;
+}) {
+  return (
+    <div className="wa-msg" data-side={side} data-tail={tail || undefined}>
+      {who && <span className="wa-who">{who}</span>}
+      <p>{text}<span className="wa-meta-space" aria-hidden="true" /></p>
+      <span className="wa-meta">
+        {at && <time dateTime={at}>{clock(at)}</time>}
+        {tick && <TickIcon tick={tick} />}
+      </span>
+    </div>
+  );
+}
+
+export function Typing({ label }: { label: string }) {
+  return <div className="wa-typing" role="status" aria-label={label}><span /><span /><span /></div>;
+}
