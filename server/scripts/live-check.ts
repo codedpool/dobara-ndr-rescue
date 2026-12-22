@@ -81,6 +81,7 @@ try {
   // 1. Hinglish opener
   const sa = await hook("/api/eval/conversations", { awb: a.awb, tms_api_key: key });
   check(sa.status === 200 && texts(sa).length === 1, `start A (${sa.ms} ms)`);
+  if (sa.status !== 200) console.log(`      HTTP ${sa.status}: ${JSON.stringify(sa.body).slice(0, 300)}`);
   check(!devanagari.test(texts(sa)[0] ?? "") && /aap|hum/i.test(texts(sa)[0] ?? ""), "A's opener is Hinglish (Roman script)");
 
   // 2. STOP on A does not silence B (same phone, different shipment)
