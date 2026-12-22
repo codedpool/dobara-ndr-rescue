@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, describe, expect, it } from "vitest";
-import { connect, schema } from "../src/db/index.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connect, runMigrations, schema } from "../src/db/index.js";
 import { MemoryStore } from "../src/store/memory.js";
 import { PgStore } from "../src/store/pg.js";
 import type { NewConversation, Store } from "../src/store/types.js";
@@ -156,9 +156,11 @@ function contract(name: string, make: () => Store) {
 
 contract("memory", () => new MemoryStore());
 
-// Hits the real database; only when asked. Cleans up the rows it created.
+// Hits the real database; only when asked. Migrates first (a no-op once applied, needed on CI's empty
+// database) and cleans up the rows it created.
 if (process.env.PG_TEST === "1") {
   const { db, close } = connect();
+  beforeAll(() => runMigrations(db), 60_000);
   contract("postgres", () => new PgStore(db));
   afterAll(async () => {
     const convs = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(like(schema.conversations.awb, `${tag}-%`));

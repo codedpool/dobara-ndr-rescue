@@ -100,6 +100,7 @@ docker run --env-file .env -p 8080:8080 ndr-rescue
 ```bash
 npm test                                         # 223 tests, no network
 npm run typecheck
+PG_TEST=1 DATABASE_URL=postgres://... npm test   # also runs the store tests on Postgres (232)
 
 cd server
 npm run eval                                     # samples, rules only, free
@@ -141,7 +142,7 @@ docs/              discovery, architecture, runbook, TMS notes, eval reports
 
 ## Not done yet
 
-- Deployment and CI.
+- Deployment. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: typecheck, the tests on a fresh Postgres, the build, and a Docker build with a health check. It spends nothing on the model or the TMS.
 - Per-brand rules: the hook and table exist, but nothing is configured, so every brand allows every action.
 - One process only: the conversation lock and the rate limiters are in memory. That fits the brief's volume;
   [architecture.md](docs/architecture.md#choices-and-their-limits) says what changes for more instances.

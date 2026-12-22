@@ -1,0 +1,81 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ndr
+          POSTGRES_PASSWORD: ndr
+          POSTGRES_DB: ndr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ndr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # no OpenAI or TMS keys here: the tests use fakes, and nothing in CI spends money
+      DATABASE_URL: postgres://ndr:ndr@localhost:5432/ndr
+      PG_TEST: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: typecheck server
+        run: npm run typecheck -w server
+      - name: typecheck client
+        run: npm run typecheck -w client
+      - name: test (memory and postgres stores)
+        run: npm test
+      - name: build
+        run: npm run build
+
+  docker:
+    name: image builds and serves
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ndr-rescue:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: smoke test
+        run: |
+          docker run -d --name app -p 8080:8080 -e WORKERS=false ndr-rescue:ci
+          for i in $(seq 1 30); do
+            curl -fsS localhost:8080/api/health && break
+            sleep 1
+          done
+          curl -fsS localhost:8080/api/health
+          curl -fsS localhost:8080/ | grep -q '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/nope)" = 404
+      - name: container logs
+        if: always()
+        run: docker logs app || true
