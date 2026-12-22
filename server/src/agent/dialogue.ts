@@ -293,6 +293,8 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
   if (address) return collectAddress(s, u, text, lang, ctx);
   if (onSchedule || schedule) return collectSchedule(s, u, day, slot, lang, ctx, slotUnclear);
   if (onAddress) return collectAddress(s, u, text, lang, ctx);
+  // "cod", "cash dunga": the customer picks cash over paying online, so the next question is when
+  if (keepsCash(text)) return collectSchedule(s, u, day, slot, lang, ctx, slotUnclear, true);
   if (s.reason === "ADDRESS_ISSUE") return collectAddress(s, u, text, lang, ctx);
   if (SCHEDULE_REASONS.includes(s.reason)) return collectSchedule(s, u, day, slot, lang, ctx, slotUnclear);
   return unclear(s, lang, ctx);
@@ -302,6 +304,17 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
  * "No, flat is 403 not 304" / "304 nahi 403": swap one number in the house line we read back. Only when the number
  * being replaced is really in that line, and only once, so nothing else in the address moves.
  */
+/**
+ * The customer keeps cash on delivery ("cod", "cod karungi", "cash dunga", "नकद", "கேஷ்"), as opposed to having
+ * no cash ("cash nahi hai", "no cash", "cash not ready"), which says nothing about how they want to pay.
+ */
+const KEEP_CASH = /(?<![\p{L}\p{N}])(cod|c\.o\.d|cash|nakad|naqad|nagad)(?![\p{L}\p{N}])|कैश|नकद|नक़द|கேஷ்|ரொக்க/iu;
+const NO_CASH = /\b(no|without|don'?t have|dont have|do not have)\s+(any\s+)?(cash|cod)\b|\b(cash|cod)\s+(is\s+|abhi\s+|still\s+|ready\s+)?(nahi|nahin|nhi|nai|not|isn'?t|illa)\b|(कैश|नकद|नक़द)\s*(अभी\s*)?नहीं|(கேஷ்|காசு|பணம்)\s*இல்ல/iu;
+export function keepsCash(text: string): boolean {
+  const t = text.normalize("NFC").toLowerCase();
+  return KEEP_CASH.test(t) && !NO_CASH.test(t);
+}
+
 export function swapHouseNumber(line1: string, text: string): string | null {
   const t = normalizeDigits(text);
   const n = "(\\d+[a-z]?(?:[/-]\\d+)?)";
@@ -324,6 +337,9 @@ function pendingChange(s: DialogueState, u: Understanding, text: string, day: Da
   // asked to confirm a return or online payment, the customer names a day or time instead: they want a delivery
   // ("ruko, wife bol rahi hai chahiye, kal shaam bhej do"); a later "haan" must not send the parcel back
   if ((p.kind === "rto" || p.kind === "prepaid") && u.intent !== "yes" && (day.ok || day.reason !== "none" || slot !== null)) return true;
+  // asked to confirm online payment, they say they will pay cash after all
+  // ("yes, online instead of cash" is still a yes)
+  if (p.kind === "prepaid" && u.intent !== "yes" && u.intent !== "prepaid" && keepsCash(text)) return true;
   if (p.kind === "address") {
     const pin = readPincode(text, u);
     const l1 = groundedIn(u.line1, text);
@@ -361,7 +377,7 @@ function toPrepaid(s: DialogueState, lang: Lang, ctx: Ctx): StepResult {
   return { state: { ...s, stage: "confirming", pending, clarify: 0 }, replies: [render("confirm_prepaid", lang)] };
 }
 
-async function collectSchedule(s: DialogueState, u: Understanding, day: DayResult, slot: Slot | null, lang: Lang, ctx: Ctx, slotUnclear = false): Promise<StepResult> {
+async function collectSchedule(s: DialogueState, u: Understanding, day: DayResult, slot: Slot | null, lang: Lang, ctx: Ctx, slotUnclear = false, keepCash = false): Promise<StepResult> {
   const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
   if (ctx.allowed && !ctx.allowed("reattempt")) return { state: s, replies: [out("handoff_ack")], handoff: { reason: "reattempt not allowed for this brand" } };
 
@@ -369,6 +385,10 @@ async function collectSchedule(s: DialogueState, u: Understanding, day: DayResul
     const key: TplKey = day.reason === "sunday" ? "day_sunday" : "day_window";
     const next = { ...s, slots: { ...s.slots, ...(slot ? { slot } : {}) } };
     return { state: next, replies: [out(key)] };
+  }
+  // "aaj" after the evening slot has ended: today is no longer on offer
+  if (day.ok && !validDates(ctx.now).includes(day.date)) {
+    return { state: { ...s, slots: { ...s.slots, ...(slot ? { slot } : {}) } }, replies: [out("slot_passed")] };
   }
   const slots = { ...s.slots, ...(day.ok ? { date: day.date } : {}), ...(slot ? { slot } : {}) };
   let next: DialogueState = { ...s, slots };
@@ -385,6 +405,7 @@ async function collectSchedule(s: DialogueState, u: Understanding, day: DayResul
   if (slots.date) return { state: { ...next, clarify: 0 }, replies: [out("ask_slot", { date: dateLabel(slots.date, lang) })] };
   if (slots.slot) return { state: { ...next, clarify: 0 }, replies: [out("ask_day", { slot: SLOT_LABEL[lang][slots.slot] })] };
   if (slotUnclear) return { state: { ...next, clarify: 0 }, replies: [out("ask_when")] };
+  if (keepCash) return { state: { ...next, clarify: 0 }, replies: [out("keep_cash")] };
   void u;
   return unclear(next, lang, ctx);
 }

@@ -29,10 +29,14 @@ export function dowOf(ymd: string): number {
   return new Date(`${ymd}T00:00:00Z`).getUTCDay();
 }
 
-/** Dates the TMS will accept: today to today+3, never a Sunday. */
+/** When the evening slot ends (IST hour); past it nothing is left today. */
+const LAST_SLOT_END_HOUR = 21;
+
+/** Days we can offer: today to today+3, never a Sunday, and not today once its last slot has ended. */
 export function validDates(now: Date = new Date()): string[] {
-  const t = istNow(now).ymd;
-  return [0, 1, 2, 3].map((n) => addDays(t, n)).filter((d) => dowOf(d) !== 0);
+  const t = istNow(now);
+  const from = t.hour >= LAST_SLOT_END_HOUR ? 1 : 0;
+  return [0, 1, 2, 3].filter((n) => n >= from).map((n) => addDays(t.ymd, n)).filter((d) => dowOf(d) !== 0);
 }
 
 const OFFSET_PHRASES = ([
@@ -253,7 +257,7 @@ export function parseSlot(raw: string): Slot | null {
   return null;
 }
 
-const SLOT_END_HOUR: Record<Slot, number> = { morning: 12, afternoon: 17, evening: 21 };
+const SLOT_END_HOUR: Record<Slot, number> = { morning: 12, afternoon: 17, evening: LAST_SLOT_END_HOUR };
 
 /** Has this slot already ended today? */
 export function slotHasPassed(date: string, slot: Slot, now: Date = new Date()): boolean {

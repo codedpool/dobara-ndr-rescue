@@ -561,3 +561,70 @@ describe("pincodes as people type them", () => {
     expect(writes).toEqual([expect.objectContaining({ action: "address", pincode: "641002" })]);
   });
 });
+
+describe("keeping cash on delivery", () => {
+  const LATE_MON = new Date("2026-12-21T17:52:00Z"); // Mon 21 Dec, 23:22 IST: today's slots are over
+
+  it("'cod' and 'cod karungi' on a cash-not-ready NDR ask for a day, then book it", async () => {
+    const { ctx, writes } = harness();
+    const { replies, state } = await talk(initialState(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash", preferredLanguage: "hinglish" })), ctx, [
+      ["cod", u({ language: "hinglish", intent: "unclear" })],
+      ["kal shaam", u({ language: "hinglish", datePhrase: "kal shaam", slot: "evening" })],
+      ["haan", u({ language: "hinglish", intent: "yes" })],
+    ]);
+    expect(replies[0]![0]).toMatch(/cash on delivery hi rahega/);
+    expect(writes).toEqual([{ action: "reattempt", date: "2026-12-22", slot: "evening" }]);
+    expect(state.outcome).toBe("reattempt");
+  });
+
+  it.each(["cod karungi", "COD", "cash dunga", "cash pe hi lunga", "I will pay cash", "नकद दूंगी", "கேஷ் தருகிறேன்"])("'%s' is keeping cash", async (text) => {
+    const { ctx } = harness();
+    const { replies, state } = await talk(initialState(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash" })), ctx, [[text, u({ intent: "info" })]]);
+    expect(state.clarify).toBe(0);
+    expect(replies[0]![0]).toMatch(/cash on delivery|कैश ऑन डिलीवरी|கேஷ் ஆன் டெலிவரி/i);
+  });
+
+  it.each(["cash nahi hai", "no cash right now", "cash is not ready", "कैश नहीं है", "cashback milega?"])("'%s' is not keeping cash", async (text) => {
+    const { ctx } = harness();
+    const { replies } = await talk(initialState(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash" })), ctx, [[text, u({ intent: "unclear" })]]);
+    expect(replies[0]![0]).not.toMatch(/cash on delivery hi|stays cash on delivery/i);
+  });
+
+  it("switching back to cash while confirming online payment asks for a day instead of sending a link", async () => {
+    const { ctx, writes } = harness();
+    const { replies, state } = await talk(initialState(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash", preferredLanguage: "en" })), ctx, [
+      ["online pay karunga", u({ intent: "prepaid" })],
+      ["actually no, cod only", u({ intent: "no" })],
+    ]);
+    expect(writes).toEqual([]);
+    expect(state.pending).toBeNull();
+    expect(replies[1]![0]).toMatch(/stays cash on delivery/);
+  });
+
+  it("'yes, online instead of cash' still confirms online payment", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash", preferredLanguage: "en" })), ctx, [
+      ["online pay karunga", u({ intent: "prepaid" })],
+      ["yes, online instead of cash", u({ intent: "yes" })],
+    ]);
+    expect(writes.map((w) => w.action)).toEqual(["prepaid"]);
+  });
+
+  it("late at night, today is not offered and 'aaj' is turned down", async () => {
+    const { ctx, writes } = harness({ now: LATE_MON });
+    const opener = buildOpener(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash", preferredLanguage: "hinglish" }), LATE_MON);
+    expect(opener).not.toContain("21 Dec");
+    expect(opener).toContain("22 Dec");
+    const { replies } = await talk(initialState(ndr({ preferredLanguage: "hinglish" })), ctx, [
+      ["aaj shaam", u({ language: "hinglish", datePhrase: "aaj shaam", slot: "evening" })],
+    ]);
+    expect(replies[0]![0]).toMatch(/nikal chuka/);
+    expect(replies[0]![0]).not.toContain("21 Dec");
+    expect(writes).toEqual([]);
+  });
+
+  it("before 21:00 today is still on offer", async () => {
+    const opener = buildOpener(ndr({ preferredLanguage: "en" }), new Date("2026-12-21T14:00:00Z")); // 19:30 IST
+    expect(opener).toContain("21 Dec");
+  });
+});

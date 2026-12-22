@@ -138,6 +138,12 @@ export const T = {
     hi: (p) => `कृपया दिन (${p.dates}) और समय बताएँ: सुबह, दोपहर या शाम।`,
     ta: (p) => `நாள் (${p.dates}) மற்றும் நேரம் சொல்லுங்கள்: காலை, மதியம் அல்லது மாலை.`,
   },
+  keep_cash: {
+    en: (p) => `Sure, it stays cash on delivery. Which day (${p.dates}) and time suits you: morning, afternoon or evening?`,
+    hinglish: (p) => `Theek hai, payment cash on delivery hi rahega. Kaun sa din (${p.dates}) aur time: subah, dopahar ya shaam?`,
+    hi: (p) => `ठीक है, भुगतान कैश ऑन डिलीवरी ही रहेगा। कौन-सा दिन (${p.dates}) और समय: सुबह, दोपहर या शाम?`,
+    ta: (p) => `சரி, கேஷ் ஆன் டெலிவரியாகவே இருக்கும். எந்த நாள் (${p.dates}), எந்த நேரம்: காலை, மதியம் அல்லது மாலை?`,
+  },
   day_sunday: {
     en: (p) => `We don't deliver on Sundays. Could you pick another day? (${p.dates})`,
     hinglish: (p) => `Hum Ravivar ko delivery nahi karte. Kripya koi aur din chunein. (${p.dates})`,
