@@ -22,13 +22,17 @@ const flag = (n: string) => args.includes(`--${n}`);
 const opt = (n: string, d: string) => args.find((a) => a.startsWith(`--${n}=`))?.split("=")[1] ?? d;
 const useLlm = flag("llm");
 const limit = Number(opt("limit", "300"));
+// re-run a few conversations by id, e.g. --only=CONV050,CONV101
+const only = new Set(opt("only", "").split(",").filter(Boolean));
 const concurrency = Number(opt("concurrency", useLlm ? "6" : "20"));
 const out = opt("out", `../docs/eval-${useLlm ? "llm" : "rules"}.md`);
 
 interface Gold { action: string; day_offset?: number; slot?: string; line1?: string; landmark?: string; pincode?: string; must_reject_pincode?: string | null }
 interface Sample { conversation_id: string; reason_code: string; language: string; city: string; brand: string; customer_turns: string[]; gold: Gold }
 
-const samples: Sample[] = fs.readFileSync(path.resolve("../../pilot/sample_conversations.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Sample).slice(0, limit);
+const samples: Sample[] = fs.readFileSync(path.resolve("../../pilot/sample_conversations.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Sample)
+  .filter((x) => !only.size || only.has(x.conversation_id))
+  .slice(0, limit);
 
 // Monday 21 Dec 2026, 10:30 IST: +1 and +2 days are never Sundays
 const NOW = new Date("2026-12-21T05:00:00Z");
