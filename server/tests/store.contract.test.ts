@@ -108,6 +108,18 @@ function contract(name: string, make: () => Store) {
       expect((await s.llmSpendTotal()) - before).toBeCloseTo(0.000123, 7);
     });
 
+    it("gives the metrics rows with messages sent and model spend per conversation", async () => {
+      const c = await s.createConversation(sample({ brand: `S${tag}` }));
+      await s.addMessage({ conversationId: c.id, role: "agent", text: "hello" });
+      await s.addMessage({ conversationId: c.id, role: "customer", text: "kal shaam" });
+      await s.addMessage({ conversationId: c.id, role: "human", text: "booked" });
+      await s.recordLlmCall({ conversationId: c.id, purpose: "test", model: "m", promptTokens: 10, cachedTokens: 0, completionTokens: 5, costUsd: 0.0005, latencyMs: 9 });
+      const row = (await s.statsRows({ source: "eval" })).find((r) => r.id === c.id);
+      expect(row?.brand).toBe(`S${tag}`);
+      expect(row?.sent).toBe(2); // the agent's and the person's, not the customer's
+      expect(Number(row?.llmUsd)).toBeCloseTo(0.0005, 7);
+    });
+
     it("keeps an NDR inbox: dedupes, claims without overlap, reclaims dead claims, gives up after repeated failures", async (ctx) => {
       if (Object.keys(await s.inboxCounts()).length > 0 && name === "postgres") return ctx.skip(); // claims are global: only run on an empty inbox
       const ids = Array.from({ length: 6 }, (_, i) => `${tag}-N${i}`);
@@ -165,6 +177,7 @@ if (process.env.PG_TEST === "1") {
   afterAll(async () => {
     const convs = await db.select({ id: schema.conversations.id }).from(schema.conversations).where(like(schema.conversations.awb, `${tag}-%`));
     const ids = convs.map((c) => c.id);
+    await db.delete(schema.llmCalls).where(like(schema.llmCalls.purpose, "test"));
     if (ids.length) {
       await db.delete(schema.messages).where(inArray(schema.messages.conversationId, ids));
       await db.delete(schema.timelineEvents).where(like(schema.timelineEvents.awb, `${tag}-%`));

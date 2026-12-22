@@ -26,6 +26,17 @@ export async function buildApp(ctx?: AppContext) {
   // chat links carry a signed token longer than the default 100-character route parameter limit
   const app = Fastify({ loggerInstance: logger, bodyLimit: 256 * 1024, routerOptions: { maxParamLength: 400 }, trustProxy: ctx?.trustProxy ?? false });
 
+  // our own failures (a bad query, a bug) are logged in full but never shown: the message may carry SQL or data.
+  // Errors that are about the request (validation, 4xx) keep their message, which is written for the caller.
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
+    if (status >= 500) {
+      req.log.error({ err }, "request failed");
+      return reply.code(status).send({ error: "internal", message: "Something went wrong on our side. It has been logged." });
+    }
+    return reply.code(status).send({ error: "bad_request", message: err.message });
+  });
+
   app.get("/api/health", async () => ({ ok: true }));
 
   if (ctx && (ctx.evalHooks ?? config.EVAL_HOOKS)) registerEvalRoutes(app, ctx);

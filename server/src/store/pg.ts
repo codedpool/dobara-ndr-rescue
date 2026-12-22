@@ -167,8 +167,10 @@ export class PgStore implements Store {
         id: conversations.id, brand: conversations.brand, reasonCode: conversations.reasonCode, language: conversations.language,
         status: conversations.status, outcome: conversations.outcome, needsHuman: conversations.needsHuman, source: conversations.source,
         startedAt: conversations.startedAt, firstContactAt: conversations.firstContactAt, resolvedAt: conversations.resolvedAt,
-        sent: sql<number>`(select count(*)::int from ${messages} m where m.conversation_id = ${conversations.id} and m.role in ('agent', 'human'))`,
-        llmUsd: sql<string>`(select coalesce(sum(l.cost_usd), 0)::text from ${llmCalls} l where l.conversation_id = ${conversations.id})`,
+        // the outer id is written out in full: drizzle renders ${conversations.id} as a bare "id", which inside these
+        // subqueries resolves to the inner table's own bigint id and fails (uuid = bigint)
+        sent: sql<number>`(select count(*)::int from ${messages} m where m.conversation_id = "conversations"."id" and m.role in ('agent', 'human'))`,
+        llmUsd: sql<string>`(select coalesce(sum(l.cost_usd), 0)::text from ${llmCalls} l where l.conversation_id = "conversations"."id")`,
       })
       .from(conversations)
       .where(f.source ? eq(conversations.source, f.source) : undefined);
