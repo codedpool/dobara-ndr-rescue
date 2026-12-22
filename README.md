@@ -20,7 +20,8 @@ console shows every conversation live and lets a person take over.
 | **M6 Safety** | PII masked before the model and in logs; replies are templates and a final screen blocks money words; STOP is handled by rules before the model and stops every outbound path |
 | **Bonus** | Pincode serviceability check; replies in Tamil and Devanagari script; a public demo where you play the customer |
 
-How each part works and why: [docs/architecture.md](docs/architecture.md).
+How each part works and why: [docs/architecture.md](docs/architecture.md). Running it in production, from stuck
+writes to rotating keys: [docs/runbook.md](docs/runbook.md).
 
 ## Grader hooks
 
@@ -87,6 +88,13 @@ links. Production is one process serving the built client:
 npm run build && npm start  # http://localhost:8080
 ```
 
+Or as the container that gets deployed (one image: API, workers and UI; migrations run at startup):
+
+```bash
+docker build -t ndr-rescue .
+docker run --env-file .env -p 8080:8080 ndr-rescue
+```
+
 ### Tests and evals
 
 ```bash
@@ -128,12 +136,12 @@ server/
   scripts/         eval runner, live sandbox check
   tests/           Vitest suites, fake TMS
 client/src/        React: console, metrics, chat, demo
-docs/              discovery, architecture, TMS notes, eval reports
+docs/              discovery, architecture, runbook, TMS notes, eval reports
 ```
 
 ## Not done yet
 
-- Dockerfile, deployment and CI.
+- Deployment and CI.
 - Per-brand rules: the hook and table exist, but nothing is configured, so every brand allows every action.
 - One process only: the conversation lock and the rate limiters are in memory. That fits the brief's volume;
   [architecture.md](docs/architecture.md#choices-and-their-limits) says what changes for more instances.

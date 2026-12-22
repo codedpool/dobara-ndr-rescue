@@ -1,6 +1,6 @@
 # Architecture
 
-How the NDR rescue agent is put together, and why. The short version: one Node process holds a deterministic
+How the NDR rescue agent is put together, and why. Operating it is in [runbook.md](runbook.md). The short version: one Node process holds a deterministic
 dialogue state machine. A language model only reads customer messages into a fixed form. Every TMS write goes
 through a ledger that can survive a lost response. The README covers setup; this document covers the design.
 
