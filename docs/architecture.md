@@ -221,6 +221,13 @@ only ever use the key's hash.
 
 ## Choices and their limits
 
+- **One service for the UI and the API.** The client and server are separate workspaces with separate builds; the
+  client compiles to static files that Fastify serves from the same origin as `/api`. Same origin keeps the
+  console session in an HttpOnly, SameSite cookie (two `onrender.com` hosts are different sites to a browser, so
+  that cookie would be blocked or would have to become a token in JavaScript), needs no CORS, and ships the UI and
+  the API in one deploy so they can't drift apart. If the UI ever needs a CDN, it moves to a static host that
+  forwards `/api/*` here; no code changes.
+
 - **One process.** The conversation lock is in-process (`KeyedMutex`), and so are the TMS rate limiter and the
   public rate limits. That is right for one Render instance and the brief's volume (2,000 NDRs). Two instances
   would need Postgres advisory locks for conversations and a shared limiter (Postgres or Redis); the `Store`
@@ -235,7 +242,7 @@ only ever use the key's hash.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 223): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 240): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
 - **Conversation evals** ([server/scripts/eval.ts](../server/scripts/eval.ts)) replay scripted conversations
