@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  KeyedMutex,
+  KeyedMutex, MAX_INBOX_ATTEMPTS,
+  type InboxRecord,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
 } from "./types.js";
 
@@ -29,6 +30,47 @@ export class MemoryStore implements Store {
     const c = this.convs.get(id);
     return c ? { ...c } : null;
   }
+  async conversationsByAwb(awb: string) {
+    return [...this.convs.values()].filter((c) => c.awb === awb).map((c) => ({ ...c }));
+  }
+
+  inbox = new Map<string, InboxRecord>();
+  async knownNdrIds(ids: string[]) {
+    return new Set(ids.filter((i) => this.inbox.has(i)));
+  }
+  async enqueueNdrs(rows: Pick<InboxRecord, "ndrId" | "tmsKeyHash" | "awb" | "payload">[]) {
+    let n = 0;
+    for (const r of rows) {
+      if (this.inbox.has(r.ndrId)) continue;
+      this.inbox.set(r.ndrId, { ...r, status: "new", attempts: 0, claimedUntil: null, lastError: null, receivedAt: new Date(), processedAt: null });
+      n++;
+    }
+    return n;
+  }
+  async claimNdrs(limit: number, now: Date, leaseMs: number) {
+    const rows = [...this.inbox.values()]
+      .filter((r) => r.attempts < MAX_INBOX_ATTEMPTS && (r.status === "new" || (r.status === "claimed" && r.claimedUntil !== null && r.claimedUntil < now)))
+      .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime())
+      .slice(0, limit);
+    for (const r of rows) Object.assign(r, { status: "claimed", attempts: r.attempts + 1, claimedUntil: new Date(now.getTime() + leaseMs) });
+    return rows.map((r) => ({ ...r }));
+  }
+  async finishNdr(ndrId: string, status: "done" | "skipped" | "failed", error: string | null = null) {
+    const r = this.inbox.get(ndrId);
+    if (r) Object.assign(r, { status, lastError: error, claimedUntil: null, processedAt: new Date() });
+  }
+  async retryNdr(ndrId: string, error: string) {
+    const r = this.inbox.get(ndrId);
+    if (!r) return;
+    const dead = r.attempts >= MAX_INBOX_ATTEMPTS;
+    Object.assign(r, { status: dead ? "failed" : "new", lastError: error, claimedUntil: null, processedAt: dead ? new Date() : null });
+  }
+  async inboxCounts() {
+    const out: Record<string, number> = {};
+    for (const r of this.inbox.values()) out[r.status] = (out[r.status] ?? 0) + 1;
+    return out;
+  }
+
   async listConversations(f: ConversationFilter = {}) {
     let rows = [...this.convs.values()];
     if (f.status) rows = rows.filter((c) => c.status === f.status);

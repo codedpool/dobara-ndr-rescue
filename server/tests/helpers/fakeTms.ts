@@ -2,6 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 
 export type Fault =
+  | "ok" // let this request through untouched (to aim a later fault at a specific call)
   | "500_before" // fail without applying
   | "500_after_apply" // apply, then answer 500
   | "drop_after_apply" // apply, then kill the connection (response lost)
@@ -123,7 +124,8 @@ export class FakeTms {
     if (req.method === "GET" && resource === "ndr") {
       const page = Number(url.searchParams.get("page") ?? 1);
       const perPage = Number(url.searchParams.get("per_page") ?? 50);
-      const all = [...this.ships.values()];
+      const wantAwb = url.searchParams.get("awb");
+      const all = [...this.ships.values()].filter((s) => !wantAwb || s.awb === wantAwb);
       const slice = all.slice((page - 1) * perPage, page * perPage).map((s) => ({
         ndr_id: `NDR-${s.awb}`,
         awb: s.awb,

@@ -106,6 +106,42 @@ function contract(name: string, make: () => Store) {
       expect((await s.llmSpendTotal()) - before).toBeCloseTo(0.000123, 7);
     });
 
+    it("keeps an NDR inbox: dedupes, claims without overlap, reclaims dead claims, gives up after repeated failures", async (ctx) => {
+      if (Object.keys(await s.inboxCounts()).length > 0 && name === "postgres") return ctx.skip(); // claims are global: only run on an empty inbox
+      const ids = Array.from({ length: 6 }, (_, i) => `${tag}-N${i}`);
+      const rows = ids.map((ndrId) => ({ ndrId, tmsKeyHash: "h", awb: `${tag}-A`, payload: { ndr_id: ndrId } }));
+      expect(await s.enqueueNdrs(rows)).toBe(6);
+      expect(await s.enqueueNdrs(rows)).toBe(0);
+      expect((await s.knownNdrIds([...ids, "nope"])).size).toBe(6);
+      const now = new Date();
+      const [a, b] = await Promise.all([s.claimNdrs(3, now, 60_000), s.claimNdrs(3, now, 60_000)]);
+      const got = [...a, ...b].map((r) => r.ndrId);
+      expect(got).toHaveLength(6);
+      expect(new Set(got).size).toBe(6);
+      expect(a.every((r) => r.status === "claimed" && r.attempts === 1)).toBe(true);
+      expect(await s.claimNdrs(3, now, 60_000)).toHaveLength(0); // all leased
+      // a worker that died: its lease runs out and the rows come back
+      const later = new Date(now.getTime() + 61_000);
+      const again = await s.claimNdrs(10, later, 60_000);
+      expect(again).toHaveLength(6);
+      expect(again.every((r) => r.attempts === 2)).toBe(true);
+      await s.finishNdr(ids[0]!, "done");
+      await s.retryNdr(ids[1]!, "tms down");
+      expect((await s.claimNdrs(10, later, 60_000)).map((r) => r.ndrId)).toEqual([ids[1]]); // only the retried one is free again
+      let counts = await s.inboxCounts();
+      expect(counts.done).toBe(1);
+      // five attempts in total and it is marked failed
+      for (let i = 0; i < 4; i++) {
+        await s.retryNdr(ids[1]!, "still down");
+        await s.claimNdrs(10, later, 60_000);
+      }
+      await s.retryNdr(ids[1]!, "still down");
+      counts = await s.inboxCounts();
+      expect(counts.failed).toBe(1);
+      // clean the remaining claimed rows so they do not linger
+      for (const id of ids.slice(2)) await s.finishNdr(id, "skipped");
+    });
+
     it("serialises work on one conversation", async () => {
       const order: string[] = [];
       const a = s.withLock("x", async () => { await new Promise((r) => setTimeout(r, 20)); order.push("a"); });
@@ -131,6 +167,7 @@ if (process.env.PG_TEST === "1") {
       await db.delete(schema.tmsWrites).where(like(schema.tmsWrites.awb, `${tag}-%`));
       await db.delete(schema.conversations).where(inArray(schema.conversations.id, ids));
     }
+    await db.delete(schema.ndrInbox).where(like(schema.ndrInbox.ndrId, `${tag}-%`));
     await db.delete(schema.suppressions).where(like(schema.suppressions.awb, "AWB1"));
     await db.delete(schema.llmCalls).where(like(schema.llmCalls.purpose, "test"));
     await db.delete(schema.suppressions).where(like(schema.suppressions.phoneHash, `ph-%`));

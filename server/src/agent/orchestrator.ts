@@ -3,6 +3,7 @@ import { logger } from "../lib/logger.js";
 import type { Store, ConversationRecord, NewConversation } from "../store/types.js";
 import type { TmsClient } from "../tms/client.js";
 import { Priority } from "../tms/limiter.js";
+import { keyHash } from "../tms/factory.js";
 import { WriteLedger } from "../tms/ledger.js";
 import type { NdrEvent, ReasonCode } from "../tms/types.js";
 import { buildOpener, initialState, reminderText, step, type NdrContext } from "./dialogue.js";
@@ -90,7 +91,7 @@ export class Orchestrator {
     const phoneHash = this.hashPhone(ev.customer.phone);
     const suppressed = await this.store.isSuppressed(phoneHash);
     const fresh: NewConversation = {
-      awb: ev.awb, ndrId: ev.ndr_id, tmsApiKey, tmsKeyHash: createHash("sha256").update(tmsApiKey).digest("hex").slice(0, 16),
+      awb: ev.awb, ndrId: ev.ndr_id, tmsApiKey, tmsKeyHash: keyHash(tmsApiKey),
       brand: ev.brand, reasonCode: ev.reason_code, courierRemark: ev.courier_remark ?? null, customerName: ev.customer.name,
       customerPhone: ev.customer.phone, phoneHash, city: ev.address.city, codAmount: ev.cod_amount, attemptNo: ev.attempt_no,
       preferredLanguage: ev.customer.preferred_language, state: initialState(ctx), source: opts.source,

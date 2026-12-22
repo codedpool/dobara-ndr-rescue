@@ -5,6 +5,12 @@ const bool = z
   .optional()
   .transform((v) => v === "1" || v === "true");
 
+const flag = (dflt: boolean) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === "" ? dflt : v === "1" || v === "true"));
+
 const schema = z.object({
   PORT: z.coerce.number().default(8080),
   LOG_LEVEL: z.string().default("info"),
@@ -23,6 +29,13 @@ const schema = z.object({
   SEND_WINDOW_END: z.string().default("21:00"),
   CONSOLE_PASSWORD: z.string().optional(),
   POLL_INTERVAL_SEC: z.coerce.number().default(60),
+  // extra TMS keys to poll, comma separated (TMS_API_KEY is always included)
+  TMS_API_KEYS: z.string().optional(),
+  // background workers: NDR polling, reminders, reconciliation
+  WORKERS: flag(true),
+  POLL_ENABLED: flag(true),
+  // how many new NDRs one poll may take in, so a 2,000-row backlog does not become 2,000 chats at once
+  POLL_MAX_NEW_PER_CYCLE: z.coerce.number().default(20),
 });
 
 export type Config = z.infer<typeof schema>;

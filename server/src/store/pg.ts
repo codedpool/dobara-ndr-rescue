@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, ilike, isNotNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/index.js";
-import { conversations, llmCalls, messages, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
+import { conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
 import {
-  KeyedMutex,
+  KeyedMutex, MAX_INBOX_ATTEMPTS,
+  type InboxRecord, type InboxStatus,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
 } from "./types.js";
 
@@ -31,6 +32,64 @@ export class PgStore implements Store {
   async getConversation(id: string) {
     const [row] = await this.db.select().from(conversations).where(eq(conversations.id, id)).limit(1);
     return row ? toConv(row) : null;
+  }
+
+  async conversationsByAwb(awb: string) {
+    const rows = await this.db.select().from(conversations).where(eq(conversations.awb, awb)).orderBy(asc(conversations.startedAt));
+    return rows.map(toConv);
+  }
+
+  // ---- NDR inbox -----------------------------------------------------------------
+
+  async knownNdrIds(ids: string[]) {
+    if (!ids.length) return new Set<string>();
+    const rows = await this.db.select({ id: ndrInbox.ndrId }).from(ndrInbox).where(inArray(ndrInbox.ndrId, ids));
+    return new Set(rows.map((r) => r.id));
+  }
+
+  async enqueueNdrs(rows: Pick<InboxRecord, "ndrId" | "tmsKeyHash" | "awb" | "payload">[]) {
+    if (!rows.length) return 0;
+    const inserted = await this.db.insert(ndrInbox).values(rows).onConflictDoNothing({ target: ndrInbox.ndrId }).returning({ id: ndrInbox.ndrId });
+    return inserted.length;
+  }
+
+  async claimNdrs(limit: number, now: Date, leaseMs: number) {
+    const until = new Date(now.getTime() + leaseMs);
+    const rows = await this.db.execute(sql`
+      update ndr_inbox set status = 'claimed', attempts = attempts + 1, claimed_until = ${until.toISOString()}::timestamptz
+      where ndr_id in (
+        select ndr_id from ndr_inbox
+        where attempts < ${MAX_INBOX_ATTEMPTS} and (status = 'new' or (status = 'claimed' and claimed_until < ${now.toISOString()}::timestamptz))
+        order by received_at
+        limit ${limit}
+        for update skip locked
+      )
+      returning ndr_id, tms_key_hash, awb, payload, status, attempts, claimed_until, last_error, received_at, processed_at`);
+    return [...rows].map((r) => ({
+      ndrId: r.ndr_id as string, tmsKeyHash: r.tms_key_hash as string, awb: r.awb as string, payload: r.payload as Record<string, unknown>,
+      status: r.status as InboxStatus, attempts: r.attempts as number, claimedUntil: r.claimed_until ? new Date(r.claimed_until as string) : null,
+      lastError: (r.last_error as string | null) ?? null, receivedAt: new Date(r.received_at as string), processedAt: r.processed_at ? new Date(r.processed_at as string) : null,
+    })) satisfies InboxRecord[];
+  }
+
+  async finishNdr(ndrId: string, status: "done" | "skipped" | "failed", error: string | null = null) {
+    await this.db.update(ndrInbox).set({ status, lastError: error, claimedUntil: null, processedAt: new Date() }).where(eq(ndrInbox.ndrId, ndrId));
+  }
+
+  async retryNdr(ndrId: string, error: string) {
+    await this.db
+      .update(ndrInbox)
+      .set({
+        status: sql`case when ${ndrInbox.attempts} >= ${MAX_INBOX_ATTEMPTS} then 'failed' else 'new' end`,
+        lastError: error, claimedUntil: null,
+        processedAt: sql`case when ${ndrInbox.attempts} >= ${MAX_INBOX_ATTEMPTS} then now() else null end`,
+      })
+      .where(eq(ndrInbox.ndrId, ndrId));
+  }
+
+  async inboxCounts() {
+    const rows = await this.db.select({ status: ndrInbox.status, n: sql<number>`count(*)::int` }).from(ndrInbox).groupBy(ndrInbox.status);
+    return Object.fromEntries(rows.map((r) => [r.status, r.n]));
   }
 
   async listConversations(f: ConversationFilter = {}) {

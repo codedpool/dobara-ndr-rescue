@@ -106,9 +106,39 @@ export interface ConversationFilter {
   offset?: number;
 }
 
+export const MAX_INBOX_ATTEMPTS = 5;
+
+export type InboxStatus ="new" | "claimed" | "done" | "failed" | "skipped";
+
+export interface InboxRecord {
+  ndrId: string;
+  tmsKeyHash: string;
+  awb: string;
+  payload: Record<string, unknown>;
+  status: InboxStatus;
+  attempts: number;
+  claimedUntil: Date | null;
+  lastError: string | null;
+  receivedAt: Date;
+  processedAt: Date | null;
+}
+
 export interface Store {
   createConversation(n: NewConversation): Promise<ConversationRecord>;
   getConversation(id: string): Promise<ConversationRecord | null>;
+  conversationsByAwb(awb: string): Promise<ConversationRecord[]>;
+
+  /** Which of these NDR ids are already in the inbox. */
+  knownNdrIds(ids: string[]): Promise<Set<string>>;
+  /** Insert new NDRs; ones already there are ignored. Returns how many were new. */
+  enqueueNdrs(rows: Pick<InboxRecord, "ndrId" | "tmsKeyHash" | "awb" | "payload">[]): Promise<number>;
+  /** Take up to `limit` unprocessed NDRs (new, or claimed by a worker that died). Safe with several workers. */
+  claimNdrs(limit: number, now: Date, leaseMs: number): Promise<InboxRecord[]>;
+  finishNdr(ndrId: string, status: "done" | "skipped" | "failed", error?: string | null): Promise<void>;
+  /** Put a claimed NDR back for another try, or mark it failed once it has used its attempts. */
+  retryNdr(ndrId: string, error: string): Promise<void>;
+  inboxCounts(): Promise<Record<string, number>>;
+
   listConversations(f?: ConversationFilter): Promise<ConversationRecord[]>;
   updateConversation(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
   dueReminders(now: Date, limit?: number): Promise<ConversationRecord[]>;
