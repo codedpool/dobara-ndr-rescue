@@ -304,6 +304,28 @@ describe("Orchestrator: human takeover", () => {
     expect(tms.shipment("AWB0013").opted_out).toBe(true);
     await expect(orch.humanSend(conversation.id, "asha", "Are you sure?")).rejects.toMatchObject({ code: "forbidden" });
   });
+
+  it("a takeover racing a slow bot turn never lets a bot message through after it lands", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const base = scripted({});
+    const slow = (async (...a: Parameters<typeof base>) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return base(...a);
+    }) as typeof base;
+    const { orch, store } = make({}, { understand: slow });
+    const agentCount = async (id: string) => (await store.listMessages(id)).filter((m) => m.role === "agent").length;
+    for (const takeoverFirst of [false, true]) {
+      const { conversation: c } = await orch.start(ndr(), "k", opts);
+      const turn = takeoverFirst ? null : orch.handleMessage(c.id, "kal subah");
+      if (turn) await new Promise((r) => setTimeout(r, 10)); // the takeover lands while the bot is mid-turn
+      await orch.takeover(c.id, "asha");
+      const atTakeover = await agentCount(c.id);
+      const late = await (turn ?? orch.handleMessage(c.id, "kal subah"));
+      if (takeoverFirst) expect(late.messages).toEqual([]);
+      await orch.handleMessage(c.id, "hello?");
+      expect(await agentCount(c.id)).toBe(atTakeover);
+    }
+  });
 });
 
 describe("Orchestrator: errors", () => {
