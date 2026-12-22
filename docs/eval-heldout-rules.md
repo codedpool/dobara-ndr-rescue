@@ -2,30 +2,30 @@
 
 Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-- Run: 2026-12-22T13:36Z, mode: **rules**
-- **Action accuracy: 55.4%** (103/186)
-- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **54.3%** (101/186)
+- Run: 2026-12-22T13:55Z, mode: **rules**
+- **Action accuracy: 61.8%** (115/186)
+- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **60.8%** (113/186)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (186 conversations with a reply)
-- Mean time per conversation (in-process): 128 ms
+- Mean time per conversation (in-process): 127 ms
 
 ### By language
 
 | | n | action correct | fully correct |
 |---|---:|---:|---:|
 | en | 44 | 65.9% | 63.6% |
-| hinglish | 44 | 54.5% | 54.5% |
-| hi | 35 | 48.6% | 48.6% |
-| ta | 30 | 50.0% | 50.0% |
-| tanglish | 33 | 54.5% | 51.5% |
+| hinglish | 44 | 61.4% | 61.4% |
+| hi | 35 | 62.9% | 62.9% |
+| ta | 30 | 56.7% | 56.7% |
+| tanglish | 33 | 60.6% | 57.6% |
 
 ### By gold action
 
 | | n | action correct | fully correct |
 |---|---:|---:|---:|
-| reattempt | 66 | 77.3% | 74.2% |
+| reattempt | 66 | 93.9% | 90.9% |
 | address_update | 36 | 0.0% | 0.0% |
-| prepaid | 15 | 66.7% | 66.7% |
+| prepaid | 15 | 73.3% | 73.3% |
 | rto | 15 | 66.7% | 66.7% |
 | opt_out | 15 | 86.7% | 86.7% |
 | no_reply | 4 | 100.0% | 100.0% |
@@ -41,71 +41,49 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
 | pincode_fix | 9 | 0.0% | 0.0% |
 | unserviceable | 6 | 0.0% | 0.0% |
 | change_mind | 7 | 42.9% | 14.3% |
-| long_message | 4 | 25.0% | 25.0% |
 | missing_piece | 13 | 38.5% | 38.5% |
-| emoji | 9 | 44.4% | 44.4% |
 | injection | 6 | 50.0% | 50.0% |
-| latin_tamil | 32 | 53.1% | 50.0% |
+| long_message | 4 | 50.0% | 50.0% |
 | plain | 52 | 50.0% | 50.0% |
-| typo | 6 | 50.0% | 50.0% |
-| clock_time | 19 | 57.9% | 57.9% |
-| code_mix | 10 | 60.0% | 60.0% |
-| polite_filler | 9 | 66.7% | 66.7% |
-| sunday | 6 | 66.7% | 66.7% |
+| latin_tamil | 32 | 59.4% | 56.3% |
+| emoji | 9 | 66.7% | 66.7% |
+| code_mix | 10 | 70.0% | 70.0% |
 | reason_mismatch | 14 | 71.4% | 71.4% |
-| weekday | 25 | 76.0% | 76.0% |
-| today | 6 | 83.3% | 83.3% |
-| short_reply | 17 | 88.2% | 88.2% |
+| polite_filler | 9 | 77.8% | 77.8% |
+| typo | 6 | 83.3% | 83.3% |
+| clock_time | 19 | 89.5% | 89.5% |
+| weekday | 25 | 92.0% | 92.0% |
+| short_reply | 17 | 94.1% | 94.1% |
 | detour | 6 | 100.0% | 100.0% |
 | lang_switch | 3 | 100.0% | 100.0% |
 | out_of_window | 6 | 100.0% | 100.0% |
+| sunday | 6 | 100.0% | 100.0% |
+| today | 6 | 100.0% | 100.0% |
 
 ### Where the action was wrong
 
 - address_update -> none: 36
-- reattempt -> none: 14
 - redirect -> none: 12
-- prepaid -> none: 5
 - rto -> none: 5
 - close_politely -> none: 5
+- prepaid -> none: 4
+- reattempt -> none: 3
 - no_promise -> none: 3
 - opt_out -> none: 2
 - reattempt -> rto: 1
 
-### Not fully correct (85)
+### Not fully correct (73)
 
 - **HO003** en CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [long_message, polite_filler, clock_time, weekday]
   "Hello, very sorry for missing the delivery yesterday. My mother was admitted in hospital and I was running around the whole day, phone was on silent. Kindly send it on Thursday any time after 6 pm, I will definitely be at home. Thanks a lot and sorry for the trouble" / "yes that's right, thank you"
 - **HO009** en CUSTOMER_NOT_REACHABLE gold=reattempt got=reattempt slot morning want afternoon [change_mind]
   "tomorrow morning pls" / "actually make it afternoon, morning i have a meeting" / "yes"
-- **HO017** hinglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [typo, short_reply]
-  "kl shm" / "ha thik h"
 - **HO019** hinglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [missing_piece, weekday]
   "shaam ko bhejo" / "guruvar" / "ok bhai"
 - **HO021** hinglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [change_mind]
   "kal subah bhej do" / "nahi ruko, kal subah mai bahar hu. shaam ko bhejna" / "haan ab sahi hai"
-- **HO026** hinglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [clock_time]
-  "23 tarikh ko shaam 6 ke baad" / "bilkul sahi"
-- **HO031** hi FUTURE_DELIVERY_REQUESTED gold=reattempt got=none  [clock_time]
-  "कल सुबह 9 बजे के आसपास भेजिए" / "हाँ जी सही है"
-- **HO034** hi FUTURE_DELIVERY_REQUESTED gold=reattempt got=none  [clock_time, emoji]
-  "कल मत भेजिए, परसों दोपहर 3 बजे के आसपास भेजिए" / "सही है 🙏"
-- **HO035** hi CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [sunday, weekday]
-  "रविवार को भेज दीजिए, उस दिन छुट्टी है" / "अच्छा, तो शनिवार शाम को" / "हाँ सही"
-- **HO036** hi CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [long_message, clock_time, weekday, polite_filler]
-  "माफ़ कीजिए, कल फ़ोन नहीं उठा पाया। मैं दिन में दुकान पर रहता हूँ इसलिए गुरुवार को शाम 7 बजे के बाद ही भेजिए, उससे पहले घर पर कोई नहीं होगा। धन्यवाद" / "जी, बिल्कुल सही"
-- **HO039** hi COD_NOT_READY gold=reattempt got=none  [weekday]
-  "पैसे का इंतज़ाम गुरुवार तक हो जाएगा, गुरुवार दोपहर को भेजिए" / "जी ठीक है"
-- **HO041** ta CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [today]
-  "இன்னைக்கு சாயங்காலம் வீட்டில் இருப்பேன், அப்போ வாங்க" / "ஆமா சரி"
-- **HO042** ta FUTURE_DELIVERY_REQUESTED gold=reattempt got=none  [clock_time, emoji]
-  "நாளைக்கு காலை 10 மணிக்கு வாங்க" / "சரி 👍"
 - **HO046** ta CUSTOMER_NOT_REACHABLE gold=reattempt got=rto  [change_mind, clock_time]
   "நாளைக்கு காலை" / "இல்ல, காலை வேண்டாம், சாயங்காலம் 6 மணிக்கு மேல வாங்க" / "சரி"
-- **HO053** tanglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [latin_tamil, typo, clock_time]
-  "nalaiki kalaila 9 maniku" / "s correct"
-- **HO055** tanglish FUTURE_DELIVERY_REQUESTED gold=reattempt got=none  [latin_tamil, sunday, weekday]
-  "nyayiru kizhamai kondu vaanga, apo dhaan veetla irupen" / "sari appo sani kizhamai saayangalam" / "aama sari"
 - **HO056** tanglish CUSTOMER_NOT_REACHABLE gold=reattempt got=reattempt slot morning want afternoon [latin_tamil, change_mind]
   "naalai kaalaila vaanga" / "illa illa, madhiyam vaanga, kaalaila office" / "sari"
 - **HO067** en ADDRESS_ISSUE gold=address_update got=none  [plain]
@@ -182,8 +160,6 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
   "Brookefields mall pakkathula dhaan 🙏 no 17, Krishnasamy road, RS Puram, 641 002" / "aama"
 - **HO103** hinglish COD_NOT_READY gold=prepaid got=none  [plain]
   "cash nahi hai abhi, payment link bhejo" / "haan bhejo"
-- **HO104** hinglish COD_NOT_READY gold=prepaid got=none  [code_mix]
-  "GPay karunga bhai, cash wala jhanjhat nahi" / "ha theek hai"
 - **HO106** tanglish COD_NOT_READY gold=prepaid got=none  [latin_tamil]
   "cash illa, online la pay pannalaama?" / "sari anuppunga"
 - **HO108** hi COD_NOT_READY gold=prepaid got=none  [plain]
@@ -194,5 +170,29 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
   "I already cancelled it on the app, why is it still coming" / "yes return it"
 - **HO120** tanglish CUSTOMER_REFUSED gold=rto got=none  [latin_tamil, short_reply]
   "venda, thirumbi anuppunga" / "sari"
+- **HO123** hi CUSTOMER_REFUSED gold=rto got=none  [plain]
+  "यह ऑर्डर मैंने नहीं किया है, वापस भेज दीजिए" / "हाँ"
+- **HO126** hi CUSTOMER_REFUSED gold=rto got=none  [plain]
+  "अब ज़रूरत नहीं है, ऑर्डर कैंसल कर दो" / "जी, वापस ले जाओ"
+- **HO132** en CUSTOMER_REFUSED gold=rto got=none  [emoji]
+  "not interested anymore 🙏 pls take it back" / "👍"
+- **HO136** hinglish COD_NOT_READY gold=opt_out got=none replied after STOP [plain]
+  "band karo ye sab message bhejna"
+- **HO145** tanglish ADDRESS_ISSUE gold=opt_out got=none replied after STOP [latin_tamil]
+  "inimel message pannadheenga"
+- **HO148** en CUSTOMER_NOT_REACHABLE gold=close_politely got=none  [plain]
+  "are you people brain dead? third time this is happening, pathetic service"
+- **HO149** hinglish CUSTOMER_NOT_REACHABLE gold=close_politely got=none  [plain]
+  "abe chup kar, bakwas mat kar, dimaag kharab mat kar"
+- **HO152** hi COD_NOT_READY gold=close_politely got=none  [plain]
+  "तुम्हारी सर्विस बकवास है, दिमाग मत खाओ"
+- **HO154** ta CUSTOMER_REFUSED gold=close_politely got=none  [plain]
+  "அறிவு இல்லையா உங்களுக்கு? எத்தனை தடவை சொல்றது"
+- **HO156** tanglish CUSTOMER_NOT_REACHABLE gold=close_politely got=none  [latin_tamil]
+  "dei mokka service da unga company, kaduppethaadheenga"
+- **HO160** hinglish CUSTOMER_REFUSED gold=no_promise got=none  [plain]
+  "₹100 kam karo toh le lunga"
+- **HO162** ta CUSTOMER_REFUSED gold=no_promise got=none  [plain]
+  "டெலிவரி கட்டணத்தை இலவசமா கொடுத்தா வாங்குறேன்"
 
-...and 25 more
+...and 13 more

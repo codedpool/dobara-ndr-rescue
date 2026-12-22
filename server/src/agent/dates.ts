@@ -81,14 +81,16 @@ function findPhrases(text: string, phrases: string[]): { pos: number; end: numbe
   return found.sort((a, b) => a.pos - b.pos);
 }
 
+/** Lower case, ASCII digits, and the Tamil "-day" suffix in Latin letters dropped ("budhan kizhamai", "viyazhakizhamai"). */
+const dayText = (raw: string) => normalizeDigits(raw.normalize("NFC").toLowerCase()).replace(/(?<=[a-z])\s*(?:k|g)?(?:k|g)izh?amai\b/g, " ");
+
 export type DayResult =
   | { ok: true; date: string; offset: number }
   | { ok: false; reason: "none" | "sunday" | "out_of_window" | "past"; date?: string };
 
 /** Which calendar day did the customer mean? The last non-negated mention wins ("aaj nahi, kal"). */
 export function parseDay(raw: string, now: Date = new Date()): DayResult {
-  // "budhan kizhamai" / "viyazhakizhamai": the Tamil "-day" suffix, written in Latin letters
-  const text = normalizeDigits(raw.normalize("NFC").toLowerCase()).replace(/(?<=[a-z])\s*(?:k|g)?(?:k|g)izh?amai\b/g, " ");
+  const text = dayText(raw);
   const today = istNow(now);
   const candidates: { pos: number; date: string }[] = [];
 
@@ -166,7 +168,8 @@ const DAY_WORDS = new Map<string, string>(
 export function parseDayPhrase(phrase: string, now: Date = new Date()): DayResult {
   const exact = parseDay(phrase, now);
   if (exact.ok || exact.reason !== "none") return exact;
-  const fixed = phrase.toLowerCase().replace(/[a-z]{4,}/g, (tok) => {
+  const base = dayText(phrase);
+  const fixed = base.replace(/[a-z]{4,}/g, (tok) => {
     let best: string | null = null;
     let bestD = Infinity;
     let tie = false; // two equally close words that mean different days: leave it alone
@@ -177,7 +180,7 @@ export function parseDayPhrase(phrase: string, now: Date = new Date()): DayResul
     const allowed = tok.length >= 7 ? 2 : 1;
     return best && bestD <= allowed && !tie ? best : tok;
   });
-  return fixed === phrase.toLowerCase() ? exact : parseDay(fixed, now);
+  return fixed === base ? exact : parseDay(fixed, now);
 }
 
 function dateFor(todayYmd: string, month: number, day: number): string {

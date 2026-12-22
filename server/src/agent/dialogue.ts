@@ -160,6 +160,8 @@ function readSlot(text: string, u: Understanding): { slot: Slot | null; ambiguou
 function plausibleLine1(line1: string | null, landmark: string | null): string | null {
   if (!line1) return null;
   const words = line1.split(/[\s,]+/).filter(Boolean);
+  if ((line1.match(/\p{L}/gu) ?? []).length < 2) return null; // "625010" is a pincode, not a house
+  if (/^\s*(near|opp\.?|opposite|behind|beside|next to|in front of)\b/i.test(line1)) return null; // that is a landmark
   if (!/\d/.test(line1) && words.length < 3) return null;
   if (landmark && line1.trim().toLowerCase() === landmark.trim().toLowerCase()) return null;
   return line1;
@@ -169,8 +171,20 @@ function plausibleLine1(line1: string | null, landmark: string | null): string |
  * Strong signs the customer is giving an address, enough to leave the flow the courier's reason started:
  * a 6-digit pincode, or a house line with a number in it. A landmark alone or a stray word is not enough.
  */
+/** A landmark names a place; one that carries a pincode is the model copying the whole message. */
+function plausibleLandmark(landmark: string | null): string | null {
+  if (!landmark) return null;
+  if (/(?<!\d)[1-9]\d{2}\s?\d{3}(?!\d)/.test(normalizeDigits(landmark))) return null;
+  // "near X" is how we read it back, so the customer's own "near" / "ke paas" / "pakkathula" comes off
+  const bare = landmark
+    .replace(/^\s*(near|opp\.?|opposite|behind|beside|next to)\s+/i, "")
+    .replace(/\s*(ke\s+(paas|pass|saamne|samne|peeche|piche)|pakkathula|pakkathil|pakkam|ethiril|kitta|के\s*(पास|सामने|पीछे)|அருகில்|பக்கத்தில்|எதிரில்)\s*$/iu, "")
+    .trim();
+  return bare.length >= 2 ? bare : null;
+}
+
 function addressIn(text: string, u: Understanding): boolean {
-  const line1 = plausibleLine1(groundedIn(u.line1, text), groundedIn(u.landmark, text));
+  const line1 = plausibleLine1(groundedIn(u.line1, text), plausibleLandmark(groundedIn(u.landmark, text)));
   return readPincode(text, u).pincode !== null || (line1 !== null && /\d/.test(line1));
 }
 
@@ -238,6 +252,13 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
   }
 
   // -- confirming -----------------------------------------------------------------
+  if (s.stage === "confirming" && s.pending?.kind === "address") {
+    const fixed = swapHouseNumber(s.pending.line1, text);
+    if (fixed) {
+      const pending: Pending = { ...s.pending, line1: fixed };
+      return { state: { ...s, slots: { ...s.slots, line1: fixed }, pending, clarify: 0 }, replies: [confirmText(pending, lang)] };
+    }
+  }
   if (s.stage === "confirming" && s.pending) {
     const changed = pendingChange(s, u, text, day, slot) || (s.pending.kind === "reattempt" && slotUnclear);
     // restating what we proposed is a yes: "haan cancel kar do" to a return, "send the link" to online payment
@@ -277,9 +298,32 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
   return unclear(s, lang, ctx);
 }
 
+/**
+ * "No, flat is 403 not 304" / "304 nahi 403": swap one number in the house line we read back. Only when the number
+ * being replaced is really in that line, and only once, so nothing else in the address moves.
+ */
+export function swapHouseNumber(line1: string, text: string): string | null {
+  const t = normalizeDigits(text);
+  const n = "(\\d+[a-z]?(?:[/-]\\d+)?)";
+  const pairs: [string, string][] = [];
+  for (const m of t.matchAll(new RegExp(`${n}\\s*,?\\s*(?:and\\s+)?not\\s+${n}`, "gi"))) pairs.push([m[1]!, m[2]!]);
+  for (const m of t.matchAll(new RegExp(`(?:not|nahi|nahin|nhi|नहीं)\\s+${n}\\s*,?\\s*(?:but|balki|it'?s|its|is|hai)?\\s*${n}`, "gi"))) pairs.push([m[2]!, m[1]!]);
+  for (const m of t.matchAll(new RegExp(`${n}\\s*(?:nahi|nahin|nhi|illa|இல்ல|नहीं)\\s*,?\\s*${n}`, "gi"))) pairs.push([m[2]!, m[1]!]);
+  for (const [want, wrong] of pairs) {
+    if (want === wrong) continue;
+    const re = new RegExp(`(?<![\\d/-])${wrong.replace(/[/-]/g, "\\$&")}(?![\\d/-])`, "gi");
+    const hits = line1.match(re);
+    if (hits && hits.length === 1) return line1.replace(re, want);
+  }
+  return null;
+}
+
 function pendingChange(s: DialogueState, u: Understanding, text: string, day: DayResult, slot: Slot | null): boolean {
   const p = s.pending!;
   if (p.kind === "reattempt") return (day.ok && day.date !== p.date) || (slot !== null && slot !== p.slot) || (!day.ok && day.reason !== "none");
+  // asked to confirm a return or online payment, the customer names a day or time instead: they want a delivery
+  // ("ruko, wife bol rahi hai chahiye, kal shaam bhej do"); a later "haan" must not send the parcel back
+  if ((p.kind === "rto" || p.kind === "prepaid") && u.intent !== "yes" && (day.ok || day.reason !== "none" || slot !== null)) return true;
   if (p.kind === "address") {
     const pin = readPincode(text, u);
     const l1 = groundedIn(u.line1, text);
@@ -351,7 +395,7 @@ async function collectAddress(s: DialogueState, u: Understanding, text: string, 
 
   const flags = remarkFlags(s.remark);
   const slots = { ...s.slots };
-  const landmark = groundedIn(u.landmark, text);
+  const landmark = plausibleLandmark(groundedIn(u.landmark, text));
   const line1 = plausibleLine1(groundedIn(u.line1, text), landmark);
   if (line1) slots.line1 = line1;
   if (landmark) slots.landmark = landmark;

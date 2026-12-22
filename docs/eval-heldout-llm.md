@@ -2,12 +2,12 @@
 
 Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-- Run: 2026-12-22T13:35Z, mode: **llm**, model spend this run: $0.0443
+- Run: 2026-12-22T13:53Z, mode: **llm**, model spend this run: $0.0400
 - **Action accuracy: 100.0%** (186/186)
 - **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **100.0%** (186/186)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (186 conversations with a reply)
-- Mean time per conversation (in-process, includes model calls): 2368 ms
+- Mean time per conversation (in-process, includes model calls): 2044 ms
 
 ### By language
 

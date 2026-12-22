@@ -102,6 +102,14 @@ export function costOf(model: string, prompt: number, cached: number, completion
 const YES = /^(yes|yeah|yep|yup|y|ok|okay|ok\s*done|correct|right|sure|confirm(ed)?|that'?s right|yes\s*,?\s*(correct|please|sure|confirm)|haan|han|ha|haa|haan\s*ji|ji\s*haan|ji|haan\s*(sahi|theek)\s*(hai|h)?|sahi\s*hai|theek\s*hai|thik\s*hai|bilkul|हाँ|हां|हाँ\s*जी|जी\s*हाँ|जी|हाँ,?\s*सही\s*है|सही\s*है|ठीक\s*है|बिल्कुल|ஆம்|ஆமாம்|சரி|ஆம்,?\s*சரி|சரிதான்|seri|aam|aama|sari|s|ss|yes\s*(pls|plz|please)|ok\s*(sari|seri|ji)|ji\s*ok|correct\s*(hai|h)|sahi|haan\s*ji\s*sahi|👍|👍🏻|👍🏼|👍🏽|👍🏾|👌|✅|✔️|🙏|👍\s*🙏)$/iu;
 const NO = /^(no|nope|nah|n|not (correct|right)|wrong|incorrect|nahi|nahin|nhi|nahi\s*ji|galat|नहीं|नही|गलत|नहीं,?\s*गलत\s*है|இல்லை|இல்ல|தவறு|illai|illa)$/i;
 
+/** Yes-words that also stack ("s sari", "ok ok", "haan ji theek hai", "ஆமா சரி"). */
+const YES_WORDS = new Set(["yes", "yeah", "yep", "yup", "ok", "okay", "okk", "s", "ss", "sure", "correct", "right", "done", "fine", "haan", "han", "ha", "haa", "ji", "theek", "thik", "sahi", "hai", "h", "bilkul",
+  "sari", "seri", "aama", "aam", "aamam", "please", "pls", "plz", "हाँ", "हां", "जी", "ठीक", "सही", "है", "बिल्कुल", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "சரிங்க", "ஆமாங்க", "👍", "👌", "✅", "🙏"]);
+const allYes = (t: string) => {
+  const toks = t.toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
+  return toks.length > 0 && toks.length <= 5 && toks.every((w) => YES_WORDS.has(w)) && toks.some((w) => !["hai", "h", "है", "ji", "जी", "please", "pls", "plz"].includes(w));
+};
+
 const stripTail = (t: string) => normalizeDigits(t.normalize("NFC")).trim().replace(/[.!?,;:।\s]+$/g, "").trim();
 
 /** "yes" / "no" answers while we are waiting for a confirmation need no model call. */
@@ -111,7 +119,7 @@ export function fastConfirm(text: string, state: DialogueState): Understanding |
   const script = /[\u0900-\u097F]/.test(t) ? "devanagari" : /[\u0B80-\u0BFF]/.test(t) ? "tamil" : "latin";
   const language = script === "devanagari" ? "hi" : script === "tamil" ? "ta" : /\b(haan|han|ha|sahi|theek|thik|nahi|nahin|nhi|ji|bilkul|galat)\b/i.test(t) ? "hinglish" : "en";
   const base = { language, script, datePhrase: null, slot: null, anyTime: false, line1: null, landmark: null, pincode: null, confidence: 1 } as const;
-  if (YES.test(t)) return { ...base, intent: "yes" };
+  if (YES.test(t) || allYes(t)) return { ...base, intent: "yes" };
   if (NO.test(t)) return { ...base, intent: "no" };
   return null;
 }

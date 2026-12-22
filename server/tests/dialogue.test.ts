@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOpener, initialState, openerLangs, step, type NdrContext } from "../src/agent/dialogue.js";
+import { buildOpener, initialState, openerLangs, step, swapHouseNumber, type NdrContext } from "../src/agent/dialogue.js";
 import { promisesMoney } from "../src/agent/safety.js";
 import type { Ctx, DialogueState, Intent, Understanding, WriteRequest, WriteResult } from "../src/agent/types.js";
 
@@ -461,6 +461,17 @@ describe("a stray model field never becomes an address", () => {
 });
 
 describe("changing your mind while we confirm", () => {
+  it("asked to confirm a return, the customer asks for a delivery instead: no return is ever written", async () => {
+    const { ctx, writes } = harness();
+    const r = await talk(initialState(ndr({ reason: "CUSTOMER_REFUSED", remark: "Refused at door" })), ctx, [
+      ["Nahi chahiye, wapas le jao", u({ language: "hinglish", intent: "refuse" })],
+      ["Ruko ruko, wife bol rahi hai chahiye. Kal shaam bhej do", u({ language: "hinglish", datePhrase: "Kal shaam", slot: "evening" })],
+      ["haan", u({ language: "hinglish", intent: "yes" })],
+    ]);
+    expect(r.replies[1]![0]).toContain("Mangalvar 22 Dec");
+    expect(writes).toEqual([{ action: "reattempt", date: "2026-12-22", slot: "evening" }]);
+  });
+
   it("two times in one message with no clear pick: asks, never books the old one", async () => {
     const { ctx, writes } = harness();
     const r = await talk(initialState(ndr({ preferredLanguage: "en" })), ctx, [
@@ -493,7 +504,54 @@ describe("changing your mind while we confirm", () => {
   });
 });
 
+describe("correcting the house number after the read-back", () => {
+  it("swaps only the number the customer corrects", () => {
+    expect(swapHouseNumber("Flat 304, B Wing, Mahavir Heights", "No, flat is 403 not 304. Sorry")).toBe("Flat 403, B Wing, Mahavir Heights");
+    expect(swapHouseNumber("Flat 304, B Wing", "not 304, it's 403")).toBe("Flat 403, B Wing");
+    expect(swapHouseNumber("House 14, 2nd Cross", "14 nahi, 41")).toBe("House 41, 2nd Cross");
+    expect(swapHouseNumber("House 14, 2nd Cross", "no, 41 not 99")).toBeNull();
+    expect(swapHouseNumber("Flat 3/45, Bharathi St", "3/54 not 3/45")).toBe("Flat 3/54, Bharathi St");
+  });
+
+  it("re-reads the corrected address and writes it on yes", async () => {
+    const { ctx, writes } = harness();
+    await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Address incomplete, house number missing", preferredLanguage: "en" })), ctx, [
+      ["It's Flat 304, B Wing, Mahavir Heights, Andheri East. Landmark Seepz gate no 3, pin 400093", u({ line1: "Flat 304, B Wing, Mahavir Heights, Andheri East", landmark: "Seepz gate no 3", pincode: "400093" })],
+      ["No, flat is 403 not 304. Sorry", u({ intent: "no", line1: "flat is 403" })],
+      ["Yes, now correct", u({ intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "address", line1: "Flat 403, B Wing, Mahavir Heights, Andheri East", pincode: "400093" })]);
+  });
+
+  it("reads back the landmark without the customer's own 'near'", async () => {
+    const { ctx } = harness();
+    const r = await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Address incomplete, house number missing", preferredLanguage: "en" })), ctx, [
+      ["No 9, Bharathi salai, Madipakkam, Ponniamman kovil pakkathula, 600091", u({ line1: "No 9, Bharathi salai, Madipakkam", landmark: "Ponniamman kovil pakkathula", pincode: "600091" })],
+    ]);
+    expect(r.state.pending).toMatchObject({ kind: "address", landmark: "Ponniamman kovil" });
+  });
+
+  it("never takes a landmark as the house line", async () => {
+    const { ctx, writes } = harness();
+    const r = await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Could not locate, landmark needed" })), ctx, [
+      ["Near Kasturba Nagar railway station, 600020", u({ line1: "Near Kasturba Nagar railway station", landmark: "Kasturba Nagar railway station", pincode: "600020" })],
+    ]);
+    expect(r.state.pending && "line1" in r.state.pending ? r.state.pending.line1 : "").not.toMatch(/^near/i);
+    expect(writes).toEqual([]);
+  });
+});
+
 describe("pincodes as people type them", () => {
+  it("a pincode-only correction keeps the house and landmark even when the model copies the message into them", async () => {
+    const { ctx, writes } = harness({ pincode: (p: string) => ({ valid: true, serviceable: p !== "625009" }) });
+    await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Pincode mismatch" })), ctx, [
+      ["புது அட்ரஸ்: 3/45, Bharathi Street, SS Colony, Ponmeni bus stop அருகில், 625009", u({ language: "ta", script: "tamil", line1: "3/45, Bharathi Street, SS Colony", landmark: "Ponmeni bus stop", pincode: "625009" })],
+      ["மன்னிக்கணும், சரியான பின்கோடு 625010", u({ language: "ta", script: "tamil", line1: "625010", landmark: "மன்னிக்கணும், சரியான பின்கோடு 625010", pincode: "625010" })],
+      ["ஆமா", u({ language: "ta", script: "tamil", intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "address", line1: "3/45, Bharathi Street, SS Colony", landmark: "Ponmeni bus stop", pincode: "625010" })]);
+  });
+
   it("reads a pincode written with a space instead of falling back to the one on file", async () => {
     const { ctx, writes } = harness();
     await talk(initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Could not locate, landmark needed", pincode: "641001" })), ctx, [

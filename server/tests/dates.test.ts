@@ -136,6 +136,7 @@ describe("how customers actually write days and times", () => {
     expect(parseDayPhrase("naalaikuu", MON)).toMatchObject({ ok: true, date: "2026-12-22" });
     expect(parseDayPhrase("wednsday", MON)).toMatchObject({ ok: true, date: "2026-12-23" });
     expect(parseDayPhrase("best", MON)).toEqual({ ok: false, reason: "none" });
+    expect(parseDayPhrase("Vyazhakizhamai madhiyam", MON)).toMatchObject({ ok: true, date: "2026-12-24" });
     expect(day("wednsday")).toEqual({ ok: false, reason: "none" });
   });
 

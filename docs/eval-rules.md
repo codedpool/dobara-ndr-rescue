@@ -2,12 +2,12 @@
 
 Replays the 300 sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-- Run: 2026-12-22T13:36Z, mode: **rules**
+- Run: 2026-12-22T14:07Z, mode: **rules**
 - **Action accuracy: 73.0%** (219/300)
 - **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **73.0%** (219/300)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (300 conversations with a reply)
-- Mean time per conversation (in-process): 126 ms
+- Mean time per conversation (in-process): 65 ms
 
 ### By language
 

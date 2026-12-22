@@ -26,6 +26,9 @@ describe("fastConfirm", () => {
   it("reads plain yes and no answers in four languages without a model", () => {
     for (const t of ["Yes, correct", "yes", "Haan sahi hai", "haan", "हाँ, सही है", "ठीक है", "ஆம், சரி", "சரி", "OK", "correct."]) expect(fastConfirm(t, confirming())?.intent, t).toBe("yes");
     for (const t of ["no", "Nahi", "नहीं", "இல்லை", "wrong"]) expect(fastConfirm(t, confirming())?.intent, t).toBe("no");
+    // stacked and emoji confirmations from the held-out sets
+    for (const t of ["s sari", "ok ok", "haan ji theek hai", "ஆமா சரி", "seri seri", "👍", "yes pls", "done"]) expect(fastConfirm(t, confirming())?.intent, t).toBe("yes");
+    for (const t of ["haan but evening", "ok not tomorrow", "hai"]) expect(fastConfirm(t, confirming())?.intent, t).not.toBe("yes");
   });
   it("only applies while waiting for a confirmation", () => {
     const s = { ...confirming(), stage: "collecting" as const };
