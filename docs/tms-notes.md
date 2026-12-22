@@ -26,3 +26,8 @@ Observed by calling the sandbox directly (27 calls, paced at one every ~2s). Dat
 ## Not seen yet
 - No 5xx and no 429 in 27 paced calls, so `Retry-After` format and the failure rate are still unknown. The tests will inject these.
 - Webhook delivery (`POST /v1/webhooks`) is untested; polling is the primary path.
+
+## Observed 2026-12-22
+- `GET /v1/ndr?awb=<awb>` filters to that shipment. It returns the NDR whatever the shipment's state (open or already acted on); with `status` omitted it still works. An unknown awb gives `200 {data:[], total:0}`.
+- One transient `500` came back on `GET /v1/ndr?status=open&awb=NOPE123`; the same call a minute later returned an empty list. So 5xx do happen on reads: retry them.
+- `GET /v1/shipments/<unknown>` gives `404 {error:{code:"NOT_FOUND"}}`.
