@@ -34,7 +34,7 @@ export function ConsoleApp({ path }: { path: string }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <Link className="wordmark" href="/console">NDR desk</Link>
+        <Link className="wordmark" href="/console">Dobara</Link>
         <nav className="tabs" aria-label="Console">
           <Link className="tab" href="/console" aria-current={!onMetrics ? "page" : undefined}>Conversations</Link>
           <Link className="tab" href="/console/metrics" aria-current={onMetrics ? "page" : undefined}>Metrics</Link>
@@ -73,7 +73,7 @@ function Login({ onIn }: { onIn: (name: string) => void }) {
   return (
     <main className="login">
       <form onSubmit={submit}>
-        <h1>NDR desk</h1>
+        <h1>Dobara</h1>
         <p className="hint">Failed deliveries the agent is working on, and the ones that need you.</p>
         <label className="field">
           <span>Your name (shown on everything you do)</span>

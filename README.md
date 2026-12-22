@@ -1,4 +1,8 @@
-# NDR Rescue
+# Dobara: NDR rescue agent
+
+[![ci](https://github.com/codedpool/dobara-ndr-rescue/actions/workflows/ci.yml/badge.svg)](https://github.com/codedpool/dobara-ndr-rescue/actions/workflows/ci.yml)
+
+*Dobara* is Hindi for "again": the second delivery attempt that goes through.
 
 An agent that saves failed cash-on-delivery shipments for Dellivery. It picks up each failed delivery (NDR) from
 the TMS and messages the customer in English, Hindi, Hinglish or Tamil. It finds out what went wrong and fixes it:
@@ -91,8 +95,8 @@ npm run build && npm start  # http://localhost:8080
 Or as the container that gets deployed (one image: API, workers and UI; migrations run at startup):
 
 ```bash
-docker build -t ndr-rescue .
-docker run --env-file .env -p 8080:8080 ndr-rescue
+docker build -t dobara .
+docker run --env-file .env -p 8080:8080 dobara
 ```
 
 ### Tests and evals

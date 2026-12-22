@@ -2,7 +2,7 @@
 # Values marked sync: false are typed into the Render dashboard when the Blueprint is first created.
 services:
   - type: web
-    name: ndr-rescue
+    name: dobara-ndr-rescue
     runtime: docker
     plan: free
     region: ohio

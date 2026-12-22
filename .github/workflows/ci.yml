@@ -63,12 +63,12 @@ jobs:
           context: .
           load: true
           push: false
-          tags: ndr-rescue:ci
+          tags: dobara:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: smoke test
         run: |
-          docker run -d --name app -p 8080:8080 -e WORKERS=false ndr-rescue:ci
+          docker run -d --name app -p 8080:8080 -e WORKERS=false dobara:ci
           for i in $(seq 1 30); do
             curl -fsS localhost:8080/api/health && break
             sleep 1

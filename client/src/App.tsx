@@ -10,7 +10,7 @@ export function App() {
   const isConsole = path === "/console" || path.startsWith("/console/");
 
   useEffect(() => {
-    document.title = chat ? "Your delivery" : isConsole ? "NDR desk" : "NDR rescue demo";
+    document.title = chat ? "Your delivery" : isConsole ? "Dobara: ops desk" : "Dobara: try the agent";
   }, [chat, isConsole]);
 
   if (chat) return <ChatPage token={chat[1]!} />;

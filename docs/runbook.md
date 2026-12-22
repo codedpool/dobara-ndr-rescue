@@ -1,6 +1,6 @@
 # Runbook
 
-For whoever keeps NDR Rescue running. Each section is something that happens, what the service already does about
+For whoever keeps Dobara running. Each section is something that happens, what the service already does about
 it, and what you do. SQL is for Postgres (Neon); run it in the Neon SQL editor or `psql "$DATABASE_URL"`.
 
 **Golden rule:** fix shipments through the ops console, not the database. Console actions go through the same
@@ -25,7 +25,7 @@ Edit tables by hand only where a section below says so.
    service (free, Ohio, Docker, health check on `/api/health`) and asks for the four secrets: `DATABASE_URL`
    (Neon's pooled URL), `OPENAI_API_KEY`, `TMS_API_KEY`, `CONSOLE_PASSWORD`. `SESSION_SECRET` is generated.
 1. **Build.** Push to the main branch; once CI passes on the commit, Render builds the Dockerfile. To check locally:
-   `docker build -t ndr-rescue . && docker run --env-file .env -p 8080:8080 ndr-rescue`.
+   `docker build -t dobara . && docker run --env-file .env -p 8080:8080 dobara`.
 2. **Migrate.** Migrations run automatically at startup (`server/drizzle/`). A failed migration stops the boot;
    the old deploy keeps serving.
 3. **Check.** After a deploy, confirm the health check is green and the `ready` log line is there (it shows
