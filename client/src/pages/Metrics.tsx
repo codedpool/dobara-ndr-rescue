@@ -75,7 +75,7 @@ const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
 /** From the failed attempt to a fix the TMS confirmed: each step drawn against everything that came in. */
 function Funnel({ m }: { m: Metrics }) {
   const steps = [
-    { key: "in", n: m.conversations, name: "Failed deliveries taken in", note: "From the TMS, demo chats and grader runs" },
+    { key: "in", n: m.conversations, name: "Failed deliveries taken in", note: m.archived ? `From the TMS, demo chats and grader runs. Leaves out ${m.archived.toLocaleString("en-IN")} old test shipments` : "From the TMS, demo chats and grader runs" },
     { key: "contacted", n: m.contacted, name: "Customers messaged", note: m.contactedWithin30Pct === null ? "" : `${m.contactedWithin30Pct}% within 30 minutes of the failed attempt` },
     { key: "rescued", n: m.rescued, name: "Rescued", note: "New slot, new address or prepaid, confirmed by the TMS" },
   ];
@@ -156,6 +156,7 @@ function CostCompare({ m }: { m: Metrics }) {
       <dl className="cost-lines">
         <dt>Messages, {m.cost.messagesSent.toLocaleString("en-IN")} at {rupees(m.cost.model.msgCostInr, 2)} plus {Math.round(m.cost.model.gstRate * 100)}% GST</dt><dd>{rupees(m.cost.channelInr, 2)}</dd>
         <dt>Language model, at ₹{m.cost.model.usdInr} to the dollar</dt><dd>{rupees(m.cost.llmInr, 2)}</dd>
+        {m.calls.placed > 0 && <><dt>Voice calls, {m.calls.answered} answered of {m.calls.placed}{m.calls.rescued > 0 ? `, ${m.calls.rescued} rescued` : ""}</dt><dd>{rupees(m.cost.voiceInr, 2)}</dd></>}
         <dt>Total</dt><dd>{rupees(m.cost.totalInr, 2)}</dd>
       </dl>
       <p className="hint cost-note">

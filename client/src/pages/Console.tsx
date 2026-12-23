@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Logo, Wordmark } from "../components/brand";
+import { PhoneIcon } from "../components/call";
 import { Bubble, dayChip, SendIcon } from "../components/chat";
 import { api, ApiError, type ConversationDetail, type ConversationSummary } from "../lib/api";
 import { useLive, useThrottled } from "../lib/live";
 import { Link } from "../lib/router";
-import { ACTION, ago, clock, day, eventText, label, LANGUAGE, OUTCOME, REASON, rupees, SLOT, SOURCE, STATUS } from "../lib/words";
+import { ACTION, ago, callEnd, clock, day, eventText, label, LANGUAGE, OUTCOME, REASON, rupees, SLOT, SOURCE, STATUS, talkTime } from "../lib/words";
 import { Backdrop } from "../scene/Backdrop";
 import { Dog } from "../scene/cast";
 import { MetricsPage } from "./Metrics";
@@ -111,6 +112,10 @@ interface Filters {
   q: string;
 }
 
+/** Rows fetched at a time. "Show more" adds another page; the live refresh keeps whatever is loaded. */
+const PAGE = 100;
+const MAX_ROWS = 500;
+
 const NO_FILTERS: Filters = { status: "", reason: "", language: "", source: "", q: "" };
 
 /** Where a conversation sits in the queue: what, if anything, it needs from the desk. */
@@ -144,6 +149,8 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
   const [showFilters, setShowFilters] = useState(false);
   const [folded, setFolded] = useState<Set<Group>>(() => new Set());
   const [items, setItems] = useState<ConversationSummary[] | null>(null);
+  const [rows, setRows] = useState(PAGE);
+  const [hasMore, setHasMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [detailVersion, setDetailVersion] = useState(0);
 
@@ -154,14 +161,18 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
     if (filters.language) p.set("language", filters.language);
     if (filters.source) p.set("source", filters.source);
     if (filters.q.trim()) p.set("q", filters.q.trim());
-    p.set("limit", "200");
+    p.set("limit", String(rows));
     return p.toString();
-  }, [filters]);
+  }, [filters, rows]);
+  const latest = useRef(query);
+  latest.current = query;
 
   const load = useCallback(() => {
-    api<{ items: ConversationSummary[] }>(`/api/console/conversations?${query}`).then(
+    api<{ items: ConversationSummary[]; hasMore: boolean }>(`/api/console/conversations?${query}`).then(
       (r) => {
+        if (latest.current !== query) return; // the filters moved on while this was loading
         setItems(r.items);
+        setHasMore(r.hasMore);
         setListError(null);
       },
       (e: unknown) => setListError(e instanceof Error ? e.message : "Could not load conversations"),
@@ -181,7 +192,10 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
     if (e && typeof e === "object" && (e as { id?: string }).id === selected) setDetailVersion((v) => v + 1);
   });
 
-  const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setFilters((f) => ({ ...f, [k]: v }));
+  const set = <K extends keyof Filters>(k: K, v: Filters[K]) => {
+    setRows(PAGE);
+    setFilters((f) => ({ ...f, [k]: v }));
+  };
   const narrowed = [filters.status, filters.reason, filters.language, filters.source].filter(Boolean).length;
   const filtered = narrowed > 0 || filters.q.trim() !== "";
   const toggle = (g: Group) => setFolded((s) => {
@@ -223,7 +237,8 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
           )}
           <p className="live-dot" data-on={live}>{live ? "Live: new messages appear as they arrive" : "Reconnecting to live updates…"}</p>
         </div>
-        <QueueList items={items} error={listError} me={me} selected={selected} filtered={filtered} folded={folded} onToggle={toggle} onClear={() => setFilters(NO_FILTERS)} tick={tick} />
+        <QueueList items={items} error={listError} me={me} selected={selected} filtered={filtered} folded={folded} onToggle={toggle} onClear={() => setFilters(NO_FILTERS)} tick={tick}
+          more={hasMore ? (rows < MAX_ROWS ? () => setRows((n) => Math.min(MAX_ROWS, n + PAGE)) : "full") : null} />
       </section>
       <section className="detail" aria-label="Conversation">
         {selected ? (
@@ -258,6 +273,8 @@ function DeskEmpty({ items, me }: { items: ConversationSummary[] | null; me: str
 function QueueList(p: {
   items: ConversationSummary[] | null; error: string | null; me: string; selected: string | null; filtered: boolean;
   folded: Set<Group>; onToggle: (g: Group) => void; onClear: () => void; tick: number;
+  /** Load the next page; "full" when the list is as long as it gets. */
+  more: (() => void) | "full" | null;
 }) {
   if (p.error) return <div className="empty"><p className="error">{p.error}</p></div>;
   if (!p.items) return <div className="empty"><p>Loading…</p></div>;
@@ -308,6 +325,8 @@ function QueueList(p: {
           </section>
         );
       })}
+      {p.more === "full" ? <p className="queue-more">Showing the latest {MAX_ROWS}. Search or filter to find older ones.</p>
+        : p.more && <p className="queue-more"><button type="button" className="btn" onClick={p.more}>Show more</button></p>}
     </div>
   );
 }
@@ -375,6 +394,13 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
   }, [id]);
   useEffect(load, [load, version]);
 
+  // good news clears itself; a refusal stays until the next action
+  useEffect(() => {
+    if (!flash?.ok) return;
+    const t = setTimeout(() => setFlash(null), 6000);
+    return () => clearTimeout(t);
+  }, [flash]);
+
   const run = async (what: () => Promise<unknown>, done?: string) => {
     setFlash(null);
     try {
@@ -411,7 +437,8 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
     }
   };
 
-  const who = mine ? "You are replying. The agent is paused." : someoneElse ? `${c.humanOwner} is replying` : closed ? "Opted out. Nobody can message them." : c.status === "active" ? "The agent is replying" : label(STATUS, c.status);
+  const ringing = d.calls.find((k) => k.status === "ringing" || k.status === "in_progress");
+  const who = ringing?.status === "in_progress" ? `The agent is on the phone with ${first}` : mine ? "You are replying. The agent is paused." : someoneElse ? `${c.humanOwner} is replying` : closed ? "Opted out. Nobody can message them." : c.status === "active" ? "The agent is replying" : label(STATUS, c.status);
 
   return (
     <div className="detail-body" data-pane={pane}>
@@ -430,6 +457,8 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
             <p data-mode={mine ? "mine" : someoneElse ? "other" : "bot"}>{who}</p>
           </div>
           <div className="actions">
+            {ringing ? <span className="calling" role="status"><PhoneIcon size={14} />{ringing.status === "ringing" ? "Ringing…" : "On the call"}</span>
+              : d.canCall && !someoneElse && <button className="btn btn-quiet" onClick={() => run(() => post("call"), `Calling ${first}. The agent does the talking; the words appear here.`)} title={`The agent rings ${first} and settles it by voice`}><PhoneIcon size={14} /> Have the agent call</button>}
             <button className="btn btn-quiet" onClick={openChat} title="Opens the customer's view in a new tab (logged)">Customer view</button>
             {mine && <button className="btn" onClick={() => run(() => post("release"), "Handed back to the agent")}>Hand back to agent</button>}
           </div>
@@ -492,6 +521,13 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
           )}
         </section>
 
+        {d.calls.length > 0 && (
+          <section className="section">
+            <h2>Voice calls</h2>
+            <ul className="receipts">{d.calls.map((k) => <CallRow key={k.id} k={k} />)}</ul>
+          </section>
+        )}
+
         <section className="section">
           <h2>What happened</h2>
           <ol className="trail">
@@ -505,6 +541,22 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
         </section>
       </aside>
     </div>
+  );
+}
+
+const CALL_STATUS: Record<string, string> = { ringing: "Ringing now", in_progress: "On the call now", completed: "Answered", missed: "Not answered", declined: "Declined", failed: "The line failed" };
+
+function CallRow({ k }: { k: ConversationDetail["calls"][number] }) {
+  const talked = k.answeredAt && k.endedAt ? (Date.parse(k.endedAt) - Date.parse(k.answeredAt)) / 1000 : null;
+  const by = k.trigger === "ops" ? `Asked for by ${k.requestedBy ?? "ops"}` : k.trigger === "customer" ? "The customer asked for it" : "After no reply to the reminder";
+  return (
+    <li data-status={k.status === "completed" ? "applied" : k.status === "ringing" || k.status === "in_progress" ? "pending" : "rejected"}>
+      <span className="r-glyph"><PhoneIcon size={16} /></span>
+      <div>
+        <p className="r-what">{CALL_STATUS[k.status] ?? k.status}{talked !== null && <span>{talkTime(talked)}</span>}</p>
+        <p className="r-how">{by}, {clock(k.at)}{k.endReason && k.status === "completed" ? `. Ended: ${callEnd(k.endReason)}` : ""}{k.costInr > 0 ? `. Cost ${rupees(k.costInr, 2)}` : ""}</p>
+      </div>
+    </li>
   );
 }
 
@@ -534,7 +586,7 @@ function Messages({ d, first }: { d: ConversationDetail; first: string }) {
         return (
           <Fragment key={m.id}>
             {showDay && <p className="wa-day">{chip}</p>}
-            <Bubble side={side} tail={tail} who={who} text={m.text} at={m.at} tone={m.role} />
+            <Bubble side={side} tail={tail} who={who} text={m.text} at={m.at} tone={m.role} spoken={m.meta.channel === "voice"} />
           </Fragment>
         );
       })}

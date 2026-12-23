@@ -216,6 +216,12 @@ export class Orchestrator {
       const understanding = opts.channel === "voice" ? pinLanguage(read, cur.state.lang) : read;
       if (usage) await this.store.recordLlmCall({ conversationId: cur.id, purpose: "understand", ...usage });
 
+      // logged before acting on it, so the trail reads in the order things happened
+      await this.store.addTimeline({
+        awb: cur.awb, conversationId: cur.id, type: "customer_message",
+        detail: { intent: understanding.intent, language: understanding.language, source, stage: cur.state.stage, ...via },
+      });
+
       const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));
       if (Date.now() > turnDeadline) logger.warn({ conversationId: cur.id, ms: Date.now() - startedMs }, "turn ran past its budget");
       const st = result.state;
@@ -224,10 +230,6 @@ export class Orchestrator {
       const replies = safe.texts;
 
       for (const t of replies) await this.store.addMessage({ conversationId: cur.id, role: "agent", text: t, meta: { intent: understanding.intent, source, ...via } });
-      await this.store.addTimeline({
-        awb: cur.awb, conversationId: cur.id, type: "customer_message",
-        detail: { intent: understanding.intent, language: understanding.language, source, stage: st.stage, ...via },
-      });
       if (handoff) await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "handed_to_ops", detail: { reason: handoff.reason } });
 
       const updated = await this.store.updateConversation(cur.id, this.patchFrom(cur, st, now, handoff?.reason, replies.length > 0));

@@ -1,8 +1,18 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { IncomingCall, LiveCall, PhoneIcon } from "../components/call";
 import { Bubble, ChatHeader, dayChip, SendIcon, Typing, type Tick } from "../components/chat";
 import { api, ApiError, type ChatView } from "../lib/api";
+import { useCall } from "../lib/call";
 import { useLive } from "../lib/live";
+import { clock } from "../lib/words";
 import { Backdrop } from "../scene/Backdrop";
+
+const SKIP: Record<NonNullable<ChatView["skip"]>, [string, string]> = {
+  reminder: ["What if you don't reply?", "Skip 2 hours"],
+  call: ["Still no reply?", "Skip 2 more hours"],
+  handoff: ["Still nothing?", "Skip to the end"],
+};
+const lasted = (s: number) => (s < 60 ? `${s} sec` : `${Math.floor(s / 60)} min ${s % 60} sec`);
 
 /** The customer's side: a phone-sized chat with the brand's delivery desk. */
 export function ChatPage({ token }: { token: string }) {
@@ -68,6 +78,29 @@ export function ChatPage({ token }: { token: string }) {
       inflight.current = false;
     });
   }, [outbox, token]);
+  const call = useCall(token);
+  const [busy, setBusy] = useState(false);
+  const act = async (path: string): Promise<boolean> => {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await api<ChatView>(`/api/chat/${token}/${path}`, { method: "POST" }));
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? `${err.message.replace(/^./, (c) => c.toUpperCase())}.` : "That didn't work. Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (call.state.phase !== "ended") return;
+    if (call.state.notice) setError(call.state.notice);
+    call.dismiss();
+    load();
+  }, [call.state.phase, call.state.notice, call.dismiss, load]);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     send(draft);
@@ -99,6 +132,11 @@ export function ChatPage({ token }: { token: string }) {
         <ChatHeader
           title={`${c.brand} delivery`}
           initial={c.brand.slice(0, 1)}
+          action={view.voice.canCall && (
+            <button type="button" className="wa-callme" disabled={busy} title="Talk instead of typing" aria-label={`Talk to ${c.brand} delivery instead of typing`} onClick={() => void act("call").then((ok) => ok && call.answer())}>
+              <PhoneIcon />
+            </button>
+          )}
           status={pending ? "typing…" : `Order ${c.awb}, ₹${c.codAmount.toLocaleString("en-IN")} cash on delivery`}
         />
 
@@ -109,10 +147,12 @@ export function ChatPage({ token }: { token: string }) {
             const newDay = !prev || dayChip(prev.at) !== dayChip(m.at);
             const side = m.from === "customer" ? "out" : "in";
             const tail = newDay || !prev || (prev.from === "customer") !== (m.from === "customer");
+            const before = view.calls.filter((k) => k.at <= m.at && (!prev || k.at > prev.at));
             return (
               <Fragment key={m.id}>
+                {before.map((k) => <CallChip key={k.id} call={k} />)}
                 {newDay && <p className="wa-day">{dayChip(m.at)}</p>}
-                <Bubble side={side} tail={tail} who={m.from === "support" ? "Support team" : undefined} text={m.text} at={m.at} tick={side === "out" ? tickFor(i) : undefined} />
+                <Bubble side={side} tail={tail} who={m.from === "support" ? "Support team" : undefined} text={m.text} at={m.at} spoken={m.spoken} tick={side === "out" ? tickFor(i) : undefined} />
                 {i === msgs.length - 1 && side === "in" && quick.length > 0 && (
                   <div className="wa-replies" role="group" aria-label="Quick answers">
                     {quick.map((q) => <button key={q} type="button" onClick={() => send(q)}>{q}</button>)}
@@ -121,10 +161,18 @@ export function ChatPage({ token }: { token: string }) {
               </Fragment>
             );
           })}
+          {view.calls.filter((k) => k.at > (msgs.at(-1)?.at ?? "")).map((k) => <CallChip key={k.id} call={k} />)}
           {outbox.map((t, k) => (
             <Bubble key={`out-${k}`} side="out" tail={k === 0 && msgs.at(-1)?.from !== "customer"} text={t} tick="sending" />
           ))}
           {pending && <Typing label={`${c.brand} is typing`} />}
+          {view.skip && !pending && (
+            <div className="wa-skip">
+              <span>{SKIP[view.skip][0]}</span>
+              <button type="button" disabled={busy} onClick={() => void act("skip-wait")}>{SKIP[view.skip][1]}</button>
+            </div>
+          )}
+          {!view.skip && c.status === "no_reply" && <p className="wa-note">Nobody answered, so this is now with a person on the ops desk.</p>}
           {c.optedOut && <p className="wa-note">You won't get any more messages about this delivery.</p>}
         </div>
 
@@ -140,7 +188,23 @@ export function ChatPage({ token }: { token: string }) {
             <SendIcon />
           </button>
         </form>
+
+        {call.state.phase === "idle" && view.voice.call?.status === "ringing" && view.voice.call.trigger !== "customer" && (
+          <IncomingCall brand={c.brand} awb={c.awb} until={view.voice.call.ringingUntil} onAnswer={call.answer} onDecline={() => void act("call/decline")} />
+        )}
+        {(call.state.phase === "connecting" || call.state.phase === "live") && (
+          <LiveCall brand={c.brand} call={call.state} quick={quick} loudness={call.loudness} onSay={call.say} onLanguage={call.language} onMute={call.mute} onHangup={call.hangup} />
+        )}
       </div>
     </main>
+  );
+}
+
+function CallChip({ call: k }: { call: ChatView["calls"][number] }) {
+  return (
+    <p className="wa-callchip" data-missed={!k.answered || undefined}>
+      <PhoneIcon size={13} down={!k.answered} />
+      {k.answered ? `Voice call, ${lasted(k.seconds)}` : k.declined ? "Call declined" : "Missed call"} at {clock(k.at)}
+    </p>
   );
 }

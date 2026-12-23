@@ -72,6 +72,13 @@ export interface ConversationDetail {
   };
   messages: { id: number; role: "customer" | "agent" | "human" | "system"; text: string; meta: Record<string, unknown>; at: string }[];
   timeline: { id: number; type: string; detail: Record<string, unknown>; at: string; conversationId: string | null }[];
+  /** The agent may ring this customer now. */
+  canCall: boolean;
+  calls: {
+    id: string; trigger: "auto" | "ops" | "customer"; requestedBy: string | null;
+    status: "ringing" | "in_progress" | "completed" | "missed" | "declined" | "failed";
+    at: string; answeredAt: string | null; endedAt: string | null; endReason: string | null; turns: number; costInr: number;
+  }[];
   writes: { id: string; action: string; payload: Record<string, unknown>; status: string; attempts: number; error: string | null; at: string; updatedAt: string }[];
 }
 
@@ -83,6 +90,7 @@ export interface Breakdown {
 
 export interface Metrics {
   conversations: number;
+  archived: number;
   contacted: number;
   contactedWithin30Pct: number | null;
   active: number;
@@ -95,7 +103,8 @@ export interface Metrics {
   needsHuman: number;
   resolveMinutesMedian: number | null;
   resolveMinutesP90: number | null;
-  cost: { llmInr: number; channelInr: number; totalInr: number; perRescuedInr: number | null; messagesSent: number; model: { usdInr: number; msgCostInr: number; gstRate: number } };
+  calls: { placed: number; answered: number; rescued: number };
+  cost: { llmInr: number; channelInr: number; voiceInr: number; totalInr: number; perRescuedInr: number | null; messagesSent: number; model: { usdInr: number; msgCostInr: number; gstRate: number } };
   byLanguage: Breakdown[];
   byReason: Breakdown[];
   byBrand: Breakdown[];
@@ -105,7 +114,12 @@ export interface Metrics {
 
 export interface ChatView {
   conversation: { brand: string; firstName: string; awb: string; codAmount: number; status: Status; language: string | null; optedOut: boolean };
-  messages: { id: number; from: "customer" | "bot" | "support"; text: string; at: string }[];
+  messages: { id: number; from: "customer" | "bot" | "support"; text: string; at: string; spoken: boolean }[];
+  voice: { enabled: boolean; canCall: boolean; call: { status: "ringing" | "in_progress"; trigger: "auto" | "ops" | "customer"; ringingUntil: string } | null };
+  /** Calls that are over. */
+  calls: { id: string; at: string; answered: boolean; declined: boolean; seconds: number }[];
+  /** Demo chats: what happens next if the customer stays silent. */
+  skip: "reminder" | "call" | "handoff" | null;
   /** Tap-to-answer buttons while the agent waits for a yes or no. */
   quickReplies?: string[];
 }

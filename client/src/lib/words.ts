@@ -79,6 +79,14 @@ export const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", 
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
 export const rupees = (n: number, digits = 0) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 
+export const talkTime = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} sec` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} sec`);
+
+const CALL_END: Record<string, string> = {
+  finished: "all settled", hangup: "the customer hung up", no_input: "nobody spoke", human: "passed to ops", time: "time limit reached",
+  failed: "voice trouble", interrupted: "the line dropped",
+};
+export const callEnd = (reason: string) => CALL_END[reason] ?? reason.replace(/_/g, " ");
+
 /** One line describing a timeline event, for the ops trail. */
 export function eventText(type: string, d: Record<string, unknown>): string {
   const act = label(ACTION, d.action as string | undefined, String(d.action ?? ""));
@@ -97,6 +105,11 @@ export function eventText(type: string, d: Record<string, unknown>): string {
     case "human_action": return `${String(d.agent ?? "Ops")}: ${act.toLowerCase()}${d.ok === false ? ` refused (${String(d.reason ?? "")})` : ""}`;
     case "human_resolved": return `${String(d.agent ?? "Ops")} marked it ${String(d.status ?? "resolved")}${d.note ? `: ${String(d.note)}` : ""}`;
     case "opted_out": return "Customer opted out (STOP)";
+    case "call_placed": return d.agent ? `${String(d.agent)} asked the agent to call` : d.trigger === "customer" ? "Customer asked for a call" : "No reply to the reminder, so the agent is calling";
+    case "call_answered": return "Customer picked up";
+    case "call_missed": return "Call not answered";
+    case "call_declined": return "Customer declined the call";
+    case "call_ended": return `Call ended${typeof d.seconds === "number" ? ` after ${talkTime(d.seconds)}` : ""}${d.reason ? `: ${callEnd(String(d.reason))}` : ""}`;
     case "message_ignored": return `Message not answered${d.why ? `: ${String(d.why)}` : ""}`;
     case "pincode_unverified": return "Pincode could not be checked with the TMS";
     case "phone_revealed": return `${String(d.agent ?? "Someone")} viewed the phone number`;

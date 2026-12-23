@@ -65,6 +65,10 @@ function publicView(c: ConversationRecord, messages: MessageRecord[], calls: Cal
       canCall: voice && !live && (open || c.status === "no_reply"),
       call: live ? { status: live.status, trigger: live.trigger, ringingUntil: live.ringingUntil } : null,
     },
+    calls: calls.filter((k) => k !== live).reverse().map((k) => ({
+      id: k.id, at: k.createdAt, answered: !!k.answeredAt, declined: k.status === "declined",
+      seconds: k.answeredAt && k.endedAt ? Math.round((k.endedAt.getTime() - k.answeredAt.getTime()) / 1000) : 0,
+    })),
     // the demo customer can fast-forward the silence instead of waiting hours for the reminder and the call
     skip: c.source !== "chat" || !open || live ? null : !c.reminderSent ? "reminder" : voice && !last ? "call" : "handoff",
     conversation: {

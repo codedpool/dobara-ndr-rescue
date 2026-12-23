@@ -256,3 +256,7 @@
 @media (prefers-reduced-motion: no-preference) { .login-sheet { animation: sheet-in 0.28s ease-out both; } }
 @keyframes sheet-in { from { transform: translateY(14px) rotate(-0.8deg); opacity: 0; } }
 @media (max-width: 700px) { .login { justify-items: center; } }
+
+.queue-more { padding: 14px 16px 18px; text-align: center; color: var(--muted); font-size: var(--t-xs); }
+.calling { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--rescued); font-size: var(--t-sm); font-weight: 600; white-space: nowrap; }
+.desk-head .actions .btn svg { vertical-align: -2px; }
