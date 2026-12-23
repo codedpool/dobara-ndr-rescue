@@ -55,7 +55,7 @@ export async function buildApp(ctx?: AppContext) {
       // built files carry a content hash in their name, so a phone can keep them; index.html is always rechecked
       setHeaders: (res, file) => {
         const hashed = file.includes(`${path.sep}assets${path.sep}`) || file.includes("/assets/");
-        res.setHeader("cache-control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
+        res.header("cache-control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });
     app.setNotFoundHandler((req, reply) => {

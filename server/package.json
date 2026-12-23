@@ -15,9 +15,9 @@
     "live-check": "tsx --env-file=../.env scripts/live-check.ts --spawn"
   },
   "dependencies": {
-    "@fastify/static": "^8.0.0",
+    "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.2.0",
     "openai": "^5.0.0",
     "pino": "^9.6.0",
