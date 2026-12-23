@@ -314,8 +314,6 @@ only ever use the key's hash.
 - **Web chat instead of WhatsApp.** The brief asks for a WhatsApp-style web chat. The send window, single reminder
   and STOP handling follow WhatsApp Business rules, so a real channel would plug in at the orchestrator's message
   boundary.
-- **Sunday rejection by the TMS** hasn't been observed in the sandbox yet: the window has had no Sunday so far. We
-  enforce it ourselves either way.
 
 ## Testing
 

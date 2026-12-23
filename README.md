@@ -172,6 +172,5 @@ spends nothing on the model or the TMS.
   [architecture.md](docs/architecture.md#choices-and-their-limits) says what changes for more instances.
 - Calls ring in the customer's browser, on the chat link. Ringing a real phone number needs a telephony provider;
   [architecture.md](docs/architecture.md#voice-calls) says where it plugs in.
-- The TMS rejecting Sundays hasn't been seen in the sandbox yet. The agent enforces it either way.
 - Hindi and Tamil templates have not been reviewed by a native speaker.
 - Nothing is deleted automatically; the [runbook](docs/runbook.md#personal-data) has the query and the retention we suggest.

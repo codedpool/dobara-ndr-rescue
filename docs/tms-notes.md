@@ -10,7 +10,7 @@ Observed by calling the sandbox directly (27 calls, paced at one every ~2s). Dat
 - Writes return `{awb, status, next_attempt, address, payment_mode, payment_link, opted_out}`
 - Statuses seen: `NDR`, `REATTEMPT_SCHEDULED`, `RTO_CONFIRMED`; payment mode `COD` -> `PREPAID_PENDING` (with `payment_link`).
 - `GET /v1/pincodes/{p}` -> `{pincode, valid, serviceable}`. Malformed gives `valid:false`; a well-formed unknown one (999999) gives `valid:true, serviceable:false`.
-- Errors: `{error:{code, message}}`. Seen: `BAD_DATE` (422, "date must be between <today> and <today+3>"), `BAD_SLOT` (422), `BAD_PINCODE` (422, "pincode must be 6 digits"), `NOT_FOUND` (404), `UNAUTHORIZED` (401).
+- Errors: `{error:{code, message}}`. Seen: `BAD_DATE` (422, "date must be between <today> and <today+3>"), `SUNDAY` (422), `BAD_SLOT` (422), `BAD_PINCODE` (422, "pincode must be 6 digits"), `NOT_FOUND` (404), `UNAUTHORIZED` (401).
 
 ## Idempotency (the important part)
 - Same `Idempotency-Key` + same payload: replayed, response header `idempotent-replay: true`, state unchanged.
@@ -20,7 +20,7 @@ Observed by calling the sandbox directly (27 calls, paced at one every ~2s). Dat
 
 ## Traps
 - A reattempt is accepted on a shipment that is already `RTO_CONFIRMED` and flips it back to `REATTEMPT_SCHEDULED`. Read state first and never write over a terminal state.
-- The reattempt window is today to today+3 (IST). Sunday rejection is not yet observed because the current window (Mon to Thu) has none; check again on 24 Dec.
+- The reattempt window is today to today+3 (IST), and Sundays inside it are refused. Seen 24 Dec for Sunday 27 Dec, all three slots: `422 {"error":{"code":"SUNDAY","message":"No deliveries on Sunday"}}`, shipment unchanged. A date past the window gives `BAD_DATE`.
 - Address writes do not change `status`.
 
 ## Not seen yet
