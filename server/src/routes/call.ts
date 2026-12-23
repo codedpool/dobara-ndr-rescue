@@ -26,6 +26,7 @@ const MAX_FRAME = 16_000 * 2 * 26;
 const control = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().max(1000) }),
   z.object({ type: z.literal("barge") }),
+  z.object({ type: z.literal("unsure") }),
   z.object({ type: z.literal("language"), lang: z.enum(["en", "hinglish", "hi", "ta"]) }),
   z.object({ type: z.literal("hangup") }),
 ]);
@@ -65,6 +66,7 @@ export async function registerCallRoutes(app: App, d: CallDeps): Promise<void> {
         }
         if (m.type === "text") session.onText(m.text);
         else if (m.type === "barge") session.onBarge();
+        else if (m.type === "unsure") session.onUnsure();
         else if (m.type === "language") session.onLanguage(m.lang);
         else session.onHangup();
       });

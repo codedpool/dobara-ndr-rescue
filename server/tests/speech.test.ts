@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dateLabel, datesList, LANGS, render, T, type TplKey } from "../src/agent/i18n.js";
 import { promisesMoney } from "../src/agent/safety.js";
-import { asksForLanguage, looksInvented, looksLikeSpeech, normalizeHeard, sentences, toSpoken } from "../src/voice/speech.js";
+import { asksForLanguage, asksWho, isHello, looksInvented, looksLikeSpeech, normalizeHeard, sentences, toSpoken } from "../src/voice/speech.js";
 
 const days = ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"];
 
@@ -57,6 +57,13 @@ describe("what we hear", () => {
 
   it.each(["24, 25 ya 26", "24 25 26", "kal ek do baje", "flat 302, 12 A", "ek do teen"])("leaves other numbers alone: %s", (t) => {
     expect(normalizeHeard(t)).toBe(t);
+  });
+
+  it("knows a greeting and 'who is this?' in every language, and does not mistake an answer for one", () => {
+    for (const t of ["Hello?", "Hello, hello.", "हेलो", "नमस्ते।", "வணக்கம்", "ஹலோ?", "Hi"]) expect(isHello(t), t).toBe(true);
+    for (const t of ["Hello, tomorrow evening", "haan", "हाँ", "yes", "ஆமாம்", "", "..."]) expect(isHello(t), t).toBe(false);
+    for (const t of ["Who is this?", "Sorry, who's calling?", "kaun bol raha hai", "कौन बोल रहा है?", "आप कौन हैं?", "யார் பேசுறீங்க?", "நீங்க யார்?"]) expect(asksWho(t), t).toBe(true);
+    for (const t of ["tomorrow evening", "कल शाम को", "my brother who is at home will take it tomorrow evening"]) expect(asksWho(t), t).toBe(false);
   });
 
   it("notices a request for another language, not a mention in passing", () => {

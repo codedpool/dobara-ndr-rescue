@@ -561,8 +561,8 @@ export class Orchestrator {
   }
 
   /** What the agent said on its own during a call goes in the transcript next to everything else. */
-  async noteSpoken(conversationId: string, text: string): Promise<void> {
-    await this.store.addMessage({ conversationId, role: "agent", text, meta: { kind: "call", channel: "voice" } });
+  async noteSpoken(conversationId: string, text: string, role: "agent" | "customer" = "agent"): Promise<void> {
+    await this.store.addMessage({ conversationId, role, text, meta: { ...(role === "agent" ? { kind: "call" } : {}), channel: "voice" } });
   }
 
   /** Transcription runs on the OpenAI key too, so it is recorded beside the language model's calls. */

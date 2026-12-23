@@ -6,7 +6,7 @@ import { fastConfirm } from "../agent/understand.js";
 import { logger } from "../lib/logger.js";
 import type { CallRecord, ConversationRecord } from "../store/types.js";
 import { callCostInr } from "./cost.js";
-import { asksForLanguage, looksInvented, looksLikeSpeech, normalizeHeard, sentences } from "./speech.js";
+import { asksForLanguage, asksWho, isHello, looksInvented, looksLikeSpeech, normalizeHeard, sentences } from "./speech.js";
 import { IN_RATE, type Transcriber } from "./stt.js";
 import { OUT_RATE, type Voice } from "./tts.js";
 
@@ -28,9 +28,13 @@ export interface CallLimits {
   noInputMs: number;
   /** A reply slower than this gets "one moment, please". */
   fillerMs: number;
+  /** Something was said over us and lost: silence after which we ask them to say it again. */
+  unsureMs: number;
   maxTurns: number;
 }
-export const CALL_LIMITS: CallLimits = { maxMs: 240_000, noInputMs: 12_000, fillerMs: 1_600, maxTurns: 25 };
+export const CALL_LIMITS: CallLimits = { maxMs: 240_000, noInputMs: 12_000, fillerMs: 1_600, unsureMs: 3_500, maxTurns: 25 };
+/** The browser sends what it has after 24 seconds of talking, so nothing is worth waiting for beyond that. */
+const LONGEST_TURN_MS = 26_000;
 
 export interface SessionDeps {
   policy?: BrandPolicy;
@@ -58,6 +62,8 @@ export class CallSession {
   private readonly hardStop: NodeJS.Timeout;
   private asked = 0;
   private unheard = 0;
+  private hellos = 0;
+  private cutShort = false;
   private turns = 0;
   private heardMs = 0;
   private sayId = 0;
@@ -84,9 +90,15 @@ export class CallSession {
   /** One finished utterance from the microphone. */
   onAudio(pcm: Buffer): void {
     if (this.over || pcm.length % 2) return;
-    if (!looksLikeSpeech(pcm)) return;
+    const cutShort = this.cutShort;
+    this.cutShort = false;
+    if (!looksLikeSpeech(pcm)) {
+      // not a voice after all. If we stopped talking for it, they have only heard half of what we said
+      if (this.waiting) return;
+      return cutShort ? void this.enqueue(() => this.askAgain()) : this.listen();
+    }
     if (this.waiting >= 2) return;
-    this.onBarge();
+    this.cut();
     void this.enqueue(async () => {
       this.d.send({ type: "thinking" });
       this.heardMs += (pcm.length / 2 / IN_RATE) * 1000;
@@ -98,10 +110,7 @@ export class CallSession {
       } catch (err) {
         logger.warn({ err: (err as Error).message, conversationId: this.conv.id }, "could not transcribe a turn");
       }
-      if (looksInvented(text, this.lang)) {
-        if (++this.unheard >= 3) return this.goodbye("call_trouble", "failed");
-        return this.say(render("call_repeat", this.lang));
-      }
+      if (looksInvented(text, this.lang)) return this.askAgain();
       this.unheard = 0;
       await this.turn(normalizeHeard(text));
     });
@@ -111,12 +120,26 @@ export class CallSession {
   onText(text: string): void {
     const t = text.trim().slice(0, 1000);
     if (this.over || !t || this.waiting >= 2) return;
-    this.onBarge();
+    this.cut();
     void this.enqueue(() => this.turn(t));
   }
 
-  /** The customer started talking over us. */
+  /** The customer started talking, over us or after us. What they said follows when they have finished. */
   onBarge(): void {
+    if (this.over) return;
+    this.cutShort = this.playUntil > Date.now();
+    this.cut();
+    this.listen(LONGEST_TURN_MS);
+  }
+
+  /** They may have said something in the last moment of our line, too short to tell from our own echo. */
+  onUnsure(): void {
+    if (this.over || this.speaking || this.waiting) return;
+    this.hush();
+    this.quiet = setTimeout(() => void this.enqueue(() => this.askAgain()), Math.max(0, this.playUntil - Date.now()) + this.lim.unsureMs);
+  }
+
+  private cut(): void {
     this.speaking?.abort();
     this.playUntil = Date.now();
     this.hush();
@@ -124,20 +147,33 @@ export class CallSession {
 
   onLanguage(lang: Lang): void {
     if (this.over) return;
-    this.onBarge();
+    this.cut();
     void this.enqueue(() => this.switchTo(lang));
   }
 
   onHangup(): void {
-    this.onBarge();
+    this.cut();
     void this.finish("hangup");
   }
 
   // ---- the conversation --------------------------------------------------------------
 
+  private async askAgain(): Promise<void> {
+    if (++this.unheard >= 3) return this.goodbye("call_trouble", "failed");
+    return this.say(render("call_repeat", this.lang));
+  }
+
   private async turn(text: string): Promise<void> {
     this.d.send({ type: "heard", text });
     this.asked = 0;
+    // people open with "Hello?" and "Who is this?"; neither is an answer, and neither is a failure to understand
+    const manners = asksWho(text) ? "call_open" : isHello(text) ? "call_hello" : null;
+    if (manners && ++this.hellos <= 3) {
+      const reply = this.prompt(manners);
+      await this.d.orch.noteSpoken(this.conv.id, text, "customer");
+      await this.d.orch.noteSpoken(this.conv.id, reply);
+      return this.say(reply);
+    }
     const wanted = asksForLanguage(text);
     if (wanted && wanted !== this.lang && !(wanted === "hi" && this.lang === "hinglish")) return this.switchTo(wanted);
     if (++this.turns > this.lim.maxTurns) return this.goodbye("call_time", "time");
@@ -170,7 +206,7 @@ export class CallSession {
     await this.say(text);
   }
 
-  private prompt(key: "call_open" | "call_again" | "call_still_there"): string {
+  private prompt(key: Parameters<typeof callPrompt>[0]): string {
     return callPrompt(key, { ...this.conv.state, lang: this.lang }, this.d.now?.() ?? new Date(), this.d.policy);
   }
 
@@ -200,9 +236,9 @@ export class CallSession {
   }
 
   /** Nobody has answered: ask once, then say goodbye. */
-  private listen(): void {
+  private listen(ms = this.lim.noInputMs): void {
     this.hush();
-    const wait = Math.max(0, this.playUntil - Date.now()) + this.lim.noInputMs;
+    const wait = Math.max(0, this.playUntil - Date.now()) + ms;
     this.quiet = setTimeout(() => void this.enqueue(async () => {
       if (++this.asked >= 2) return this.goodbye("call_no_input", "no_input");
       await this.say(this.prompt("call_still_there"));

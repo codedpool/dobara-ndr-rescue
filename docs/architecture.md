@@ -217,7 +217,9 @@ the chat.
 - **Ringing.** The customer's chat page rings for 45 seconds. They can answer, decline, or type during the call. The
   agent calls after silence, and the desk can ask for a call.
 - **Turn taking.** The browser decides when the caller has stopped speaking and streams 16 kHz audio over a WebSocket.
-  Talking over the agent stops it.
+  Talking over the agent stops it. On a loudspeaker the microphone also hears the agent, so when something is heard
+  while it speaks it pauses for about half a second first: an echo stops with the speaker, a person does not. Only sound
+  heard in the clear can count as an answer, so the agent cannot book a slot from its own words.
 - **Listening.** Two transcribers run side by side, Cartesia (fast) and OpenAI (better at Hindi and Tamil). A plain yes
   or no in the current question is taken from the fast one.
 - **Speaking.** Rumik for Hindi, Hinglish and English; Cartesia for Tamil and as the fallback. It speaks the reviewed

@@ -292,6 +292,44 @@ describe("a call from ring to goodbye", () => {
     expect(cut).toBe(1);
   });
 
+  it("a greeting or 'who is this?' gets an answer, not 'I didn't get that', and does not use up the customer's chances", async () => {
+    const p = await phone({ words: { 600: "Hello?", 900: "Who is this?", 1200: "tomorrow evening" } });
+    await p.orch.placeCall(p.c.id, { trigger: "customer" });
+    const l = await p.connect();
+    await l.until("listening");
+    for (const [n, ms] of [[2, 600], [3, 900], [4, 1200]] as const) {
+      l.ws.send(utterance(ms));
+      await l.until("listening", n);
+    }
+    expect(l.says()[1]).toMatch(/^Hello, yes, I can hear you\. Please tell me a day/);
+    expect(l.says()[2]).toMatch(/^Hello Kavya\. I'm an automated assistant calling from Wakefit/);
+    expect(l.says()[3]).toContain("Is that correct?");
+    expect((await p.store.getConversation(p.c.id))!.state.clarify).toBe(0);
+    expect((await p.store.listMessages(p.c.id)).filter((m) => m.role === "customer").map((m) => m.text)).toEqual(["Hello?", "Who is this?", "tomorrow evening"]);
+  });
+
+  it("a word lost under our own voice is asked for again; it is never guessed", async () => {
+    const p = await phone({ limits: { unsureMs: 20 } });
+    await p.orch.placeCall(p.c.id, { trigger: "customer" });
+    const l = await p.connect();
+    await l.until("listening");
+    l.ws.send(JSON.stringify({ type: "unsure" }));
+    await l.until("listening", 2);
+    expect(l.says()[1]).toMatch(/couldn't hear that clearly/);
+    expect(tms.applied).toHaveLength(0);
+  });
+
+  it("if a noise cut us off, we ask again instead of leaving the line silent", async () => {
+    const p = await phone({ engine: { speak: async (_t, _l, onAudio) => onAudio(Buffer.alloc(48_000)) } });
+    await p.orch.placeCall(p.c.id, { trigger: "customer" });
+    const l = await p.connect();
+    await l.until("listening");
+    l.ws.send(JSON.stringify({ type: "barge" }));
+    l.ws.send(Buffer.alloc(16_000));
+    await l.until("say", 2);
+    expect(l.says()[1]).toMatch(/couldn't hear that clearly/);
+  });
+
   it("hanging up is recorded, and a call can only be answered once and only while it rings", async () => {
     const p = await phone();
     await p.orch.placeCall(p.c.id, { trigger: "customer" });

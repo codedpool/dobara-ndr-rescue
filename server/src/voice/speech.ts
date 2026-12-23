@@ -189,6 +189,20 @@ export function asksForLanguage(text: string): Lang | null {
   return null;
 }
 
+const HELLO = /^(hello|hallo|helo|hullo|hi|hey|namaste|namaskar|vanakkam|हेलो|हैलो|हलो|हाय|नमस्ते|नमस्कार|வணக்கம்|ஹலோ|ஹாய்|ஹெலோ)$/u;
+/** Nothing but a greeting: "Hello?", "Hello, hello". */
+export function isHello(text: string): boolean {
+  const w = text.normalize("NFC").toLowerCase().split(/[^\p{L}\p{M}]+/u).filter(Boolean);
+  return w.length > 0 && w.length <= 4 && w.every((x) => HELLO.test(x));
+}
+
+/** "Who is this?", "Kaun bol raha hai?" */
+export function asksWho(text: string): boolean {
+  const t = text.normalize("NFC").toLowerCase();
+  if (t.split(/\s+/).length > 7) return false;
+  return /\bwho('s| is| are)? (this|it|you|calling|speaking|that)\b|\bkaun (bol|hai|hain|baat)|कौन (बोल|है|हैं|बात)|(யார்|யாரு) ?(பேச|நீங்க|இது)|(நீங்க|இது)\S* (யார்|யாரு)/u.test(t);
+}
+
 // ---------------------------------------------------------------------------
 // is it speech at all?
 // ---------------------------------------------------------------------------

@@ -661,7 +661,7 @@ export function reminderText(s: DialogueState, now: Date, policy?: BrandPolicy):
 }
 
 /** What the agent says at the start of a call, or when the line goes quiet: always ends with the question we are on. */
-export function callPrompt(key: "call_open" | "call_again" | "call_still_there", s: DialogueState, now: Date, policy?: BrandPolicy): string {
+export function callPrompt(key: "call_open" | "call_again" | "call_hello" | "call_still_there", s: DialogueState, now: Date, policy?: BrandPolicy): string {
   const lang = fitLang(s.lang ?? "en", policy);
   return render(key, lang, params(s, lang, { now, policy }, { reprompt: reprompt(s, lang, { now, policy }) }));
 }

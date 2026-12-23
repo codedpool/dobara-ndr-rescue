@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { downsample, Endpointer } from "./endpointer";
+import { downsample, Endpointer, type Agent } from "./endpointer";
 
 export type CallLang = "en" | "hinglish" | "hi" | "ta";
 export type Mic = "asking" | "on" | "muted" | "off";
@@ -17,11 +17,17 @@ export interface CallState {
   notice: string | null;
 }
 const IDLE: CallState = { phase: "idle", lang: null, line: "", heard: "", doing: "listening", mic: "asking", since: null, notice: null };
+/** After the speaker stops: the room rings on, and the last sound is still on its way through the microphone. */
+const FADE_MS = 180;
+/** How long the agent holds its breath to find out whether it was interrupted. */
+const HOLD_MS = 400;
 const SPEAK_LANG: Record<CallLang, string> = { en: "en-IN", hinglish: "hi-IN", hi: "hi-IN", ta: "ta-IN" };
 
 /** One call: microphone in, agent's voice out, captions either way. Lives outside React so audio never waits for a render. */
 class Line {
   private readonly ctx = new AudioContext();
+  // the microphone has its own clock, so it keeps listening while the speaker is held
+  private readonly mic = new AudioContext();
   private readonly out = this.ctx.createGain();
   private readonly meter = this.ctx.createAnalyser();
   private readonly ear = new Endpointer();
@@ -30,6 +36,13 @@ class Line {
   private playing = new Set<AudioBufferSourceNode>();
   private playAt = 0;
   private closing = false;
+  /** The agent stopped mid-word because it may have been interrupted. */
+  private held = false;
+  private heldFor = 0;
+  private heldTimer = 0;
+  private audibleAt = -Infinity;
+  /** Interrupted: whatever is still arriving of the old line is not played. */
+  private skipLine = false;
   private muted = false;
   private rate = 24_000;
   private wave = new Uint8Array(64);
@@ -40,6 +53,7 @@ class Line {
     this.out.connect(this.meter);
     this.meter.connect(this.ctx.destination);
     void this.ctx.resume();
+    void this.mic.resume();
   }
 
   private set(p: Partial<CallState>) {
@@ -62,10 +76,10 @@ class Line {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (this.closing) return stream.getTracks().forEach((t) => t.stop());
       this.stream = stream;
-      await this.ctx.audioWorklet.addModule("/mic.js");
-      const node = new AudioWorkletNode(this.ctx, "mic");
+      await this.mic.audioWorklet.addModule("/mic.js");
+      const node = new AudioWorkletNode(this.mic, "mic");
       node.port.onmessage = (e) => this.listen(e.data as Float32Array);
-      this.ctx.createMediaStreamSource(stream).connect(node);
+      this.mic.createMediaStreamSource(stream).connect(node);
       this.set({ mic: "on" });
     } catch {
       this.set({ mic: "off" });
@@ -74,30 +88,82 @@ class Line {
 
   private listen(chunk: Float32Array): void {
     if (this.muted || this.closing || this.ws?.readyState !== WebSocket.OPEN) return;
-    const over = this.playing.size > 0;
-    for (const h of this.ear.feed(downsample(chunk, this.ctx.sampleRate), over)) {
-      if (h.kind === "start") {
-        if (over) this.interrupt();
-      } else this.ws.send(h.pcm.buffer as ArrayBuffer);
+    const agent = this.agent();
+    for (const h of this.ear.feed(downsample(chunk, this.mic.sampleRate), agent)) {
+      if (h.kind === "maybe") this.hold();
+      else if (h.kind === "start") this.customerTalks();
+      else if (h.sure) this.ws.send(h.pcm.buffer as ArrayBuffer);
+      else if (agent === "quiet") this.tell({ type: "unsure" });
     }
+    if (this.held && agent === "quiet" && (this.heldFor += 30) >= HOLD_MS && !this.ear.undecided) this.carryOn();
   }
 
-  private interrupt(): void {
-    this.hushSpeaker();
+  private audible(): boolean {
+    return !this.held && (this.playing.size > 0 || !!window.speechSynthesis?.speaking);
+  }
+
+  private agent(): Agent {
+    if (this.audible()) {
+      this.audibleAt = performance.now();
+      return "talking";
+    }
+    const fade = FADE_MS + Math.min(300, (this.ctx.outputLatency || 0.04) * 1000);
+    return performance.now() - this.audibleAt < fade ? "fading" : "quiet";
+  }
+
+  /**
+   * Something was heard while the agent talks: the customer, or the agent's own voice from the loudspeaker. An echo
+   * cannot outlive the speaker, so stop the sound where it is and listen: if the talking goes on, it is a person.
+   */
+  private hold(): void {
+    if (!this.audible()) return;
+    this.held = true;
+    this.heldFor = 0;
+    this.audibleAt = performance.now();
+    void this.ctx.suspend();
+    window.speechSynthesis?.pause();
+    this.heldTimer = window.setTimeout(() => this.carryOn(), 2_000); // should the microphone die meanwhile
+  }
+
+  private letGo(): void {
+    if (!this.held) return;
+    this.held = false;
+    clearTimeout(this.heldTimer);
+    if (this.ctx.state !== "closed") void this.ctx.resume();
+    window.speechSynthesis?.resume();
+  }
+
+  /** It was only us: go on from the same syllable. */
+  private carryOn(): void {
+    if (!this.held) return;
+    const left = this.playAt - this.ctx.currentTime;
+    this.ear.itWasUs();
+    this.letGo();
+    // ...unless it was a quick answer to the last few words, which we would otherwise wait for in silence
+    if (this.playing.size && left < 1) this.tell({ type: "unsure" });
+  }
+
+  private customerTalks(): void {
+    if (this.held || this.audible()) {
+      this.hushSpeaker();
+      this.set({ doing: "listening" });
+    }
     this.tell({ type: "barge" });
-    this.set({ doing: "listening" });
   }
 
   private hushSpeaker(): void {
+    if (this.audible()) this.audibleAt = performance.now();
     for (const n of this.playing) n.stop();
     this.playing.clear();
     this.playAt = 0;
+    this.skipLine = true;
     window.speechSynthesis?.cancel();
+    this.letGo();
   }
 
   private play(data: ArrayBuffer): void {
     const pcm = new Int16Array(data);
-    if (!pcm.length || this.ctx.state === "closed") return;
+    if (!pcm.length || this.skipLine || this.ctx.state === "closed") return;
     const buf = this.ctx.createBuffer(1, pcm.length, this.rate);
     const ch = buf.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i]! / 32768;
@@ -122,10 +188,11 @@ class Line {
         this.rate = m.rate as number;
         return this.set({ phase: "live", lang: m.lang as CallLang, since: Date.now() });
       case "say":
+        this.skipLine = false;
         return this.set({ line: m.text as string, lang: m.lang as CallLang });
       case "said":
         // no speech engine answered: let the phone itself read the line
-        if (!m.audio && "speechSynthesis" in window) {
+        if (!m.audio && !this.skipLine && "speechSynthesis" in window) {
           const u = new SpeechSynthesisUtterance(this.state.line);
           u.lang = SPEAK_LANG[this.state.lang ?? "en"];
           window.speechSynthesis.speak(u);
@@ -143,6 +210,7 @@ class Line {
       case "ended": {
         // hear the goodbye out before the screen goes away
         this.closing = true;
+        this.letGo();
         this.stopMic();
         const left = Math.max(0, this.playAt - this.ctx.currentTime);
         setTimeout(() => this.wrapUp(null), Math.min(15_000, left * 1000 + 700));
@@ -166,6 +234,7 @@ class Line {
 
   mute(on: boolean): void {
     this.muted = on;
+    this.letGo();
     this.ear.reset();
     this.stream?.getAudioTracks().forEach((t) => (t.enabled = !on));
     this.set({ mic: on ? "muted" : "on" });
@@ -173,7 +242,7 @@ class Line {
 
   /** 0 to 1: how loud whoever is talking is, for the moving picture. */
   loudness(): number {
-    if (this.playing.size) {
+    if (this.audible() && this.playing.size) {
       this.meter.getByteTimeDomainData(this.wave);
       let peak = 0;
       for (const v of this.wave) peak = Math.max(peak, Math.abs(v - 128));
@@ -198,7 +267,7 @@ class Line {
     this.hushSpeaker();
     this.stopMic();
     this.ws?.close();
-    if (this.ctx.state !== "closed") void this.ctx.close();
+    for (const c of [this.ctx, this.mic]) if (c.state !== "closed") void c.close();
     this.set({ phase: "ended", notice });
   }
 }

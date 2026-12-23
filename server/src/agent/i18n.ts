@@ -416,6 +416,12 @@ export const T = {
     hi: (p) => `ठीक है, हिंदी में बात करते हैं। ${p.reprompt}`,
     ta: (p) => `சரி, தமிழில் பேசலாம். ${p.reprompt}`,
   },
+  call_hello: {
+    en: (p) => `Hello, yes, I can hear you. ${p.reprompt}`,
+    hinglish: (p) => `Haan ji, aapki awaaz aa rahi hai. ${p.reprompt}`,
+    hi: (p) => `हाँ जी, आपकी आवाज़ आ रही है। ${p.reprompt}`,
+    ta: (p) => `வணக்கம், உங்கள் குரல் கேட்கிறது. ${p.reprompt}`,
+  },
   call_wait: {
     en: () => `One moment, please.`,
     hinglish: () => `Ek second dijiye.`,
