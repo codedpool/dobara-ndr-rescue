@@ -1,6 +1,6 @@
 import { policySchema } from "../src/agent/brand.js";
 import { describe, expect, it } from "vitest";
-import { buildOpener, initialState, openerLangs, step, swapHouseNumber, type NdrContext } from "../src/agent/dialogue.js";
+import { buildOpener, initialState, landmarkInAddress, openerLangs, step, swapHouseNumber, swapUnit, type NdrContext } from "../src/agent/dialogue.js";
 import { promisesMoney } from "../src/agent/safety.js";
 import type { Ctx, DialogueState, Intent, Understanding, WriteRequest, WriteResult } from "../src/agent/types.js";
 
@@ -627,5 +627,44 @@ describe("keeping cash on delivery", () => {
   it("before 21:00 today is still on offer", async () => {
     const opener = buildOpener(ndr({ preferredLanguage: "en" }), new Date("2026-12-21T14:00:00Z")); // 19:30 IST
     expect(opener).toContain("21 Dec");
+  });
+});
+
+describe("address parts as people really send them", () => {
+  const start = () => initialState(ndr({ reason: "ADDRESS_ISSUE", remark: "Could not locate, landmark needed", city: "Chennai", preferredLanguage: "ta" }));
+
+  it("a 'no' is never read as a landmark, and a corrected flat keeps its street", async () => {
+    const { ctx, writes } = harness();
+    await talk(start(), ctx, [
+      ["Flat 7A, Ganga Apartments, 3rd Main Road, Adyar, Park Hospital அருகில், 600020", u({ language: "ta", line1: "Flat 7A, Ganga Apartments, 3rd Main Road, Adyar", landmark: "Park Hospital", pincode: "600020" })],
+      ["இல்லை, flat 7B", u({ language: "ta", intent: "no", line1: "flat 7B", landmark: "இல்லை" })],
+      ["ஆமா", u({ language: "ta", intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ line1: "Flat 7B, Ganga Apartments, 3rd Main Road, Adyar", landmark: "Park Hospital", pincode: "600020" })]);
+  });
+
+  it("finds the landmark inside the address instead of asking for it again", async () => {
+    const { ctx, writes } = harness();
+    await talk(start(), ctx, [
+      ["Reliance Fresh ke saamne wali building, flat 12, Rose Park, 411014", u({ language: "hinglish", line1: "Reliance Fresh ke saamne wali building, flat 12, Rose Park", pincode: "411014" })],
+      ["haan", u({ language: "hinglish", intent: "yes" })],
+    ]);
+    expect(writes).toEqual([expect.objectContaining({ action: "address", landmark: "Reliance Fresh", pincode: "411014" })]);
+  });
+
+  it("landmarkInAddress", () => {
+    expect(landmarkInAddress("12 Gandhi Street, near the old water tank, 600020")).toBe("old water tank");
+    expect(landmarkInAddress("मकान 14, शिव मंदिर के पास, 226001")).toBe("शिव मंदिर");
+    expect(landmarkInAddress("House 9, mere ghar ke paas aao")).toBeNull();
+    expect(landmarkInAddress("Flat 12, Rose Park, 411014")).toBeNull();
+  });
+
+  it("swaps the flat only when the correction is just a flat", () => {
+    expect(swapUnit("Flat 2C, Lake View, 4th Street", "flat 2D")).toBe("Flat 2D, Lake View, 4th Street");
+    expect(swapUnit("Flat No. 18, Lake View", "flat no 81")).toBe("Flat No. 81, Lake View");
+    expect(swapUnit("Flat 2C, Lake View", "flat 9, Hill Top, 2nd Street")).toBeNull();
+    expect(swapUnit("12 Gandhi Street", "flat 9")).toBeNull();
+    expect(swapHouseNumber("Flat 7C, Lake View", "flat 7D. 7C இல்லை")).toBe("Flat 7D, Lake View");
+    expect(swapHouseNumber("Flat 304, B Wing", "403, 304 nahi")).toBe("Flat 403, B Wing");
   });
 });

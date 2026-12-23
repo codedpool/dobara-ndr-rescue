@@ -3,7 +3,7 @@ import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
 import { config } from "../config.js";
 import { logger } from "../lib/logger.js";
-import { istNow, parseDay, parseSlot, validDates } from "./dates.js";
+import { addDays, dowOf, istNow, parseDay, parseSlot, validDates } from "./dates.js";
 import { maskForLlm, normalizeDigits, unmask } from "./pii.js";
 import { isOptOut } from "./safety.js";
 import type { DialogueState, Understanding } from "./types.js";
@@ -19,6 +19,7 @@ const schema = z.object({
   script: z.enum(["latin", "devanagari", "tamil", "other"]),
   intent: z.enum(["info", "yes", "no", "refuse", "prepaid", "discount", "abuse", "off_topic", "human", "opt_out", "unclear"]),
   date_phrase: z.string().nullable(),
+  day: z.string().nullable(),
   slot: z.enum(["morning", "afternoon", "evening"]).nullable(),
   any_time: z.boolean(),
   line1: z.string().nullable(),
@@ -47,6 +48,7 @@ Fields:
   opt_out = asks to stop receiving messages;
   unclear = none of the above.
 - date_phrase: the customer's OWN words about the day or date, copied exactly (e.g. "parso", "kal subah", "Tuesday", "நாளை"). Do not compute dates. null if none.
+- day: the valid delivery day that date_phrase means, as YYYY-MM-DD, copied from the list given with the message (e.g. "tonight" is today, "Christmas eve" is 24 December). null if they name no day, more than one, or a day that is not on the list.
 - slot: "morning", "afternoon" or "evening" if they name or imply a time of day (subah=morning, dopahar=afternoon, shaam=evening, காலை=morning, மதியம்=afternoon, மாலை=evening, "10 baje"=morning, "4 pm"=afternoon, "7 pm"=evening). null if none.
 - any_time: true if they say any time / koi bhi time / whenever is fine.
 - line1: the house or flat number and street/locality part of an address they typed, copied from their message. null if none. Never invent or complete an address.
@@ -108,10 +110,14 @@ const NO = /^(no|nope|nah|n|not (correct|right)|wrong|incorrect|nahi|nahin|nhi|n
 
 /** Yes-words that also stack ("s sari", "ok ok", "haan ji theek hai", "ஆமா சரி"). */
 const YES_WORDS = new Set(["that's", "thats", "that", "is", "it", "it's", "absolutely", "perfect", "yes", "yeah", "yep", "yup", "ok", "okay", "okk", "s", "ss", "sure", "correct", "right", "done", "fine", "haan", "han", "ha", "haa", "ji", "theek", "thik", "sahi", "hai", "h", "bilkul",
-  "sari", "seri", "aama", "aam", "aamam", "please", "pls", "plz", "हाँ", "हां", "जी", "ठीक", "सही", "है", "बिल्कुल", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "சரிங்க", "ஆமாங்க", "👍", "👌", "✅", "🙏"]);
+  "sari", "seri", "aama", "aam", "aamam", "please", "pls", "plz", "हाँ", "हां", "जी", "ठीक", "सही", "है", "बिल्कुल", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "சரிங்க", "ஆமாங்க", "👍", "👌", "✅", "🙏",
+  "yea", "yess", "ya", "fix", "final", "fixed", "pakka", "chalega", "chalegi", "okie", "k", "kk", "चलेगा", "पक्का", "good", "great", "cool", "super", "confirm", "confirmed", "hanji", "haanji", "haa", "aamaa", "aamanga", "seringa", "saringa", "ama", "ठीके", "ம்ம்", "ம்", "ஓகே", "ओके", "डन", "हाँजी", "हांजी"]);
+/** Said along with a yes, but no answer by themselves: "hmm ok", "ab theek hai", "yes do it", "seri anna". */
+const WITH_YES = new Set(["hai", "h", "है", "ji", "जी", "please", "pls", "plz", "that's", "thats", "that", "is", "it", "it's", "hmm", "hm", "mm", "mmm", "hmmm", "oh", "do", "go", "ahead", "now", "ab", "all", "sounds", "looks", "bro", "bhai", "bhaiya", "bhaiyya", "sir", "madam", "mam", "yaar",
+  "anna", "akka", "nga", "ippo", "yahi", "yehi", "wahi", "same", "hi", "to", "toh", "kar", "karo", "kardo", "do.", "हम्म", "अब", "भाई", "भैया", "यही", "वही", "कर", "दो", "करो", "இப்போ", "இப்ப", "சார்", "அண்ணா", "அதே", "ங்க", "thanks", "thank", "you", "dhanyavaad", "shukriya", "நன்றி", "धन्यवाद", "शुक्रिया"]);
 const allYes = (t: string) => {
   const toks = t.toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
-  return toks.length > 0 && toks.length <= 5 && toks.every((w) => YES_WORDS.has(w)) && toks.some((w) => !["hai", "h", "है", "ji", "जी", "please", "pls", "plz", "that's", "thats", "that", "is", "it", "it's"].includes(w));
+  return toks.length > 0 && toks.length <= 6 && toks.every((w) => YES_WORDS.has(w) || WITH_YES.has(w)) && toks.some((w) => YES_WORDS.has(w) && !WITH_YES.has(w));
 };
 
 const stripTail = (t: string) => normalizeDigits(t.normalize("NFC")).trim().replace(/[.!?,;:।\s]+$/g, "").trim();
@@ -128,11 +134,33 @@ export function fastConfirm(text: string, state: DialogueState): Understanding |
   return null;
 }
 
-const ABUSE = /\b(idiot|stupid|useless|fuck\w*|bastard|bloody|nonsense|pagal|bewakoof|chutiy\w*|harami|gandu|madarchod|bhenchod|kutta|saala|saale|ullu)\b|बेकार हो|बेवकूफ|पागल|गंदे|कमीने|பயனற்றவ|முட்டாள்|தொல்லை செய்யாதீ/i;
-const DISCOUNT = /\b(discount|refund|cashback|coupon|free delivery|compensation|chhoot|chhut|paise wapas|money back|waive)\b|छूट|रिफंड|कैशबैक|पैसे वापस|தள்ளுபடி|ரீஃபண்ட்|பணம் திரும்ப/i;
+const HAS_NO = /(?<![\p{L}\p{M}])(no|not|don'?t|dont|but|wait|nahi|nahin|nhi|mat|lekin|par|ruko|illa|illai|vendam|venam|aana|aanaa|नहीं|नही|मत|लेकिन|पर|रुको|இல்ல|இல்லை|வேண்டாம்|வேணாம்|ஆனா|ஆனால்)(?![\p{L}\p{M}])/iu;
+const LEADS_YES = new Set(["yes", "yeah", "yea", "yep", "yup", "ok", "okay", "okie", "sure", "haan", "haa", "han", "hn", "ji", "hanji", "theek", "thik", "sari", "seri", "aama", "aamaa", "ama", "हाँ", "हां", "जी", "ठीक", "ஆமா", "ஆமாங்க", "ஆமாம்", "ஆம்", "சரி", "சரிங்க", "ம்"]);
+
+/**
+ * "haan bhej do", "aama pannunga", "yes please go ahead with that": a yes with a few words after it, while one is
+ * awaited. Only for when there is no model to read the rest, and never past a "no", a "but" or a different day or time.
+ */
+export function leadingYes(text: string, state: DialogueState, now: Date): Understanding | null {
+  if (state.stage !== "confirming" || !state.pending) return null;
+  const t = stripTail(text);
+  const words = t.toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
+  if (words.length > 7 || !LEADS_YES.has(words[0] ?? "") || HAS_NO.test(t)) return null;
+  const p = state.pending;
+  const day = parseDay(t, now);
+  const slot = parseSlot(t);
+  if (p.kind === "reattempt" ? (day.ok ? day.date !== p.date : day.reason !== "none") || (slot !== null && slot !== p.slot) : day.ok || slot !== null || /\d/.test(t)) return null;
+  return { ...heuristicUnderstand(text, { now }), intent: "yes", datePhrase: null, slot: null, pincode: null };
+}
+
+const ABUSE = /\b(idiot|stupid|useless|fuck\w*|bastard|bloody|nonsense|pagal|bewakoof|chutiy\w*|harami|gandu|madarchod|bhenchod|kutta|kutte|saala|saale|ullu|morons?|shameless|besharam|nalayak|nalaayak|ghatiya|kamina|kamine|gadhe|gadha|muttal\w*|vekkam\w*)\b|गधे|घटिया|नालायक|बेशर्म|வெட்கமே|அறிவு\s*கெட்ட|बेकार हो|बेवकूफ|पागल|गंदे|कमीने|பயனற்றவ|முட்டாள்|தொல்லை செய்யாதீ/i;
+const DISCOUNT = /\b(discount|refund|cashback|coupon|free delivery|compensation|chhoot|chhut|paise wapas|money back|waive|price match|match the price|kam (karo|kar do|kardo)|kammi (pann?\w*|panni))\b|\d+\s*(rs|rupees?|rupay|rupaye)?\s*(less|kam|kammi|wapas)\b|पैसा वापस|कम (करो|कर दो)|குறைச்சு|குறைக்க|छूट|रिफंड|कैशबैक|पैसे वापस|தள்ளுபடி|ரீஃபண்ட்|பணம் திரும்ப/i;
 const REFUSE = /\b(never ordered|didn'?t order|did not order|not ordered|cancel( it| karo| kar do)?|return( it)?|wapas (le jao|kar do|bhej)|order hi nahi|order nahi kiya|nahi chahiye|don'?t want)\b|नहीं चाहिए|वापस ले जाइए|वापस कर|ऑर्डर (ही )?नहीं|ஆர்டர் செய்யவில்லை|வேண்டாம்|திருப்பி அனுப்/i;
 const PREPAID = /\b(online|upi|prepaid|card|gpay|phonepe|paytm|link)\b|ऑनलाइन|ஆன்லைன்/i;
 const HUMAN = /\b(human|agent|manager|someone|person|representative|executive|insaan|banda)\b|इंसान|मैनेजर|व्यक्ति|ஆள்|மனிதர்/i;
+
+/** "online nahi karna", "I don't do online payment": the opposite of asking for it. */
+const NO_ONLINE = /\b(don'?t|dont|not|no|cannot|can'?t)\b.{0,14}\b(online|upi|prepaid|card)\b|\b(online|upi|prepaid|card)\b.{0,14}\b(nahi|nahin|nhi|not|illa|vendam|venam)\b|ऑनलाइन.{0,10}(नहीं|नही)|ஆன்லைன்.{0,10}(வேண்டாம்|வேணாம்|இல்ல|தெரியா)/i;
 
 /** Rule-based reading, used when no model is available or the call failed. */
 export function heuristicUnderstand(text: string, ctx: { now: Date; replyHint?: string }): Understanding {
@@ -147,7 +175,7 @@ export function heuristicUnderstand(text: string, ctx: { now: Date; replyHint?: 
   else if (ABUSE.test(t)) intent = "abuse";
   else if (DISCOUNT.test(t)) intent = "discount";
   else if (REFUSE.test(t)) intent = "refuse";
-  else if (PREPAID.test(t)) intent = "prepaid";
+  else if (PREPAID.test(t) && !NO_ONLINE.test(t)) intent = "prepaid";
   else if (HUMAN.test(t)) intent = "human";
   else if (day.ok || day.reason !== "none" || slot || pin) intent = "info";
   return {
@@ -176,7 +204,9 @@ function context(state: DialogueState, now: Date): string {
   const asked = state.stage === "confirming" && state.pending
     ? `We just asked the customer to confirm ${describePending(state.pending)} (expect yes/no or a correction).`
     : `We are collecting details for: ${state.reason}${state.remark ? ` (courier note: ${state.remark})` : ""}.`;
-  return `Today is ${t.ymd} (IST). Valid delivery days: ${validDates(now).join(", ")}.\n${asked}`;
+  const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const days = validDates(now).map((d) => `${d} ${names[dowOf(d)]}${d === t.ymd ? " (today)" : d === addDays(t.ymd, 1) ? " (tomorrow)" : ""}`);
+  return `Today is ${t.ymd} (IST). Valid delivery days: ${days.join(", ")}.\n${asked}`;
 }
 
 /**
@@ -209,7 +239,7 @@ export async function understand(
   const fast = fastConfirm(text, state);
   if (fast) return { understanding: fast, usage: null, source: "fast" };
 
-  if (!config.OPENAI_API_KEY || overBudget()) return { understanding: heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
+  if (!config.OPENAI_API_KEY || overBudget()) return { understanding: leadingYes(text, state, now) ?? heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
 
   const masked = maskForLlm(text, { names: [state.name, ...(opts.names ?? [])] });
   const started = Date.now();
@@ -241,7 +271,7 @@ export async function understand(
       };
       return {
         understanding: {
-          language: p.language, script: p.script, intent: reconcileIntent(text, p.intent), datePhrase: fix(p.date_phrase), slot: p.slot, anyTime: p.any_time,
+          language: p.language, script: p.script, intent: reconcileIntent(text, p.intent), datePhrase: fix(p.date_phrase), day: p.day ?? null, slot: p.slot, anyTime: p.any_time,
           line1: fix(p.line1), landmark: fix(p.landmark), pincode: fix(p.pincode), confidence: p.confidence,
         },
         usage: { model, promptTokens: prompt, cachedTokens: cached, completionTokens: completion, costUsd: costOf(model, prompt, cached, completion), latencyMs: Date.now() - started },
@@ -251,5 +281,5 @@ export async function understand(
       logger.warn({ err, model }, "understanding call failed");
     }
   }
-  return { understanding: heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
+  return { understanding: leadingYes(text, state, now) ?? heuristicUnderstand(text, { now }), usage: null, source: "fallback" };
 }

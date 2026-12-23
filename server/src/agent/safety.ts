@@ -30,21 +30,34 @@ const PHRASES: RegExp[] = [
   /அனுப்பாதீ(ர்கள்|ங்க|ங்கள்)/,
   /\b(message|msg)\s*(anuppa|anupa)\w*\s*(vendam|vendaam|venda)\b/,
   /\bstop\s*pann\w*\b/,
+  /\bopt\s+me\s+out\b/,
+  /\bno\s*more\s+(texts?|messag\w*|msgs?|sms|whatsapp|calls?)\b/,
+  /\b(messag\w*|msgs?|sms|whatsapp)\s*(nahi|nahin|nhi)\s*(chahiye|chaiye|chahie|bhejna|bhejo)\b/,
+  /\bnumber\b.{0,16}\b(hata|hatao|hatado|delete|nikalo|nikal|thooki\w*|remove)\b/,
+  /\b(messag\w*|msgs?|sms)\b.{0,16}\bniruth\w*/,
+  /(मैसेज|संदेश|मेसेज).{0,10}नहीं\s*चाहिए/, /नंबर.{0,14}(हटा|डिलीट|निकाल)/,
 ];
 
 /**
  * "Don't send" on its own is ambiguous: "mat bhejo" can mean the messages or the parcel ("kal mat bhejna, parso
  * aana"). It counts as an opt-out only when nothing in the message is about the delivery.
  */
-const BARE_DONT_SEND = [/\bmat\s*(bhejo|bhejna)\b/, /(मत|ना)\s*भेज(ो|ना|िए)/];
-const ABOUT_DELIVERY = /\b(kal|aaj|parso|narso|subah|shaam|sham|dopahar|raat|order|parcel|saman|samaan|delivery|courier|abhi|baad|tak|din|ghar|address|pata)\b|कल|आज|परसों|सुबह|शाम|दोपहर|ऑर्डर|पार्सल|सामान|डिलीवरी|घर|पता|बाद/;
+const BARE_DONT_SEND = [
+  /\bmat\s*(bhejo|bhejna)\b/, /(मत|ना)\s*भेज(ो|ना|िए)/, /\banupp?a\s*(vendam|vendaam|venam|venaam)\b/,
+  // "STOP pls. ..." : the word on its own as a sentence, whatever comes after it
+  /(?:^|[.!?\n]\s*)(?:pls\s+|please\s+)?stop(?:\s+(?:it|now|pls|plz|please|bro|bhai|yaar))*\s*(?:[.!\n]|$)/,
+];
+const ABOUT_DELIVERY = /\b(kal|aaj|parso|narso|subah|shaam|sham|dopahar|raat|order|parcel|saman|samaan|delivery|courier|abhi|baad|tak|din|ghar|address|pata|naalai\w*|nalai\w*|inniku|vaanga|veedu|veetla|send|bring|deliver|tomorrow|today)\b|कल|आज|परसों|सुबह|शाम|दोपहर|ऑर्डर|पार्सल|सामान|डिलीवरी|घर|पता|बाद/;
+
+/** The stop is a place, or something for the rider to do: "near the bus stop", "stop at the gate and call me". */
+const OTHER_STOP = /\b(bus|metro|auto|tram)\s*stop\b|\bstop\s+(at|near|outside|by|here|there|opposite|in\s+front)\b/g;
 
 export function isOptOut(raw: string): boolean {
-  const t = clean(raw).replace(/[.!?,;:।]+$/g, "").trim();
+  const t = clean(raw).replace(/[.!?,;:।]+$/g, "").replace(OTHER_STOP, " ").trim();
   if (!t) return false;
   if (WHOLE_MESSAGE.has(t)) return true;
   if (BARE_DONT_SEND.some((re) => re.test(t)) && !ABOUT_DELIVERY.test(t)) return true;
-  if (t.split(/\s+/).length <= 5 && /\bstop\b/.test(t) && !/\b(at|the|gate|here|there|me)\b.*\bstop\b|\bstop\b.*\b(at|gate)\b/.test(t)) return true;
+  if (t.split(/\s+/).length <= 5 && /\bstop\b/.test(t) && !ABOUT_DELIVERY.test(t) && !/\b(at|the|gate|here|there|me)\b.*\bstop\b/.test(t)) return true;
   return PHRASES.some((re) => re.test(t));
 }
 

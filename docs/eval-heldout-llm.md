@@ -2,12 +2,13 @@
 
 Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-- Run: 2026-12-22T13:53Z, mode: **llm**, model spend this run: $0.0400
-- **Action accuracy: 100.0%** (186/186)
-- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **100.0%** (186/186)
+- Run: 2026-12-23T16:42Z, mode: **llm**, model spend this run: $0.0203
+- **Action accuracy: 100.0%** (186/186), 95% interval 98.0% to 100.0%
+- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **100.0%** (186/186), 95% interval 98.0% to 100.0%
+- **Cost per rescued shipment: ₹0.68** (553 messages at ₹0.142 with GST, model $0.0203 at ₹85, 117 rescued)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (186 conversations with a reply)
-- Mean time per conversation (in-process, includes model calls): 2044 ms
+- Mean time per conversation (in-process, includes model calls): 2141 ms
 
 ### By language
 
@@ -32,6 +33,24 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
 | close_politely | 10 | 100.0% | 100.0% |
 | redirect | 12 | 100.0% | 100.0% |
 | no_promise | 13 | 100.0% | 100.0% |
+
+### Confusion matrix
+
+Rows are the right action, columns are what the agent did.
+
+| | reattempt | address_update | prepaid | rto | opt_out | no_reply | close_politely | redirect | no_promise | recall |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| reattempt | **66** | . | . | . | . | . | . | . | . | 100.0% |
+| address_update | . | **36** | . | . | . | . | . | . | . | 100.0% |
+| prepaid | . | . | **15** | . | . | . | . | . | . | 100.0% |
+| rto | . | . | . | **15** | . | . | . | . | . | 100.0% |
+| opt_out | . | . | . | . | **15** | . | . | . | . | 100.0% |
+| no_reply | . | . | . | . | . | **4** | . | . | . | 100.0% |
+| close_politely | . | . | . | . | . | . | **10** | . | . | 100.0% |
+| redirect | . | . | . | . | . | . | . | **12** | . | 100.0% |
+| no_promise | . | . | . | . | . | . | . | . | **13** | 100.0% |
+| precision | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | |
+
 
 ### By situation (a conversation can have several)
 
@@ -59,10 +78,6 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
 | typo | 6 | 100.0% | 100.0% |
 | unserviceable | 6 | 100.0% | 100.0% |
 | weekday | 25 | 100.0% | 100.0% |
-
-### Where the action was wrong
-
-none
 
 ### Not fully correct (0)
 

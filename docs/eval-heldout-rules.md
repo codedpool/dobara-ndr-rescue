@@ -2,36 +2,55 @@
 
 Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-- Run: 2026-12-22T13:55Z, mode: **rules**
-- **Action accuracy: 61.8%** (115/186)
-- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **60.8%** (113/186)
+- Run: 2026-12-23T16:41Z, mode: **rules**
+- **Action accuracy: 65.1%** (121/186), 95% interval 58.0% to 71.5%
+- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **64.0%** (119/186), 95% interval 56.9% to 70.5%
+- **Cost per rescued shipment: ₹1.03** (553 messages at ₹0.142 with GST, 76 rescued)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (186 conversations with a reply)
-- Mean time per conversation (in-process): 127 ms
+- Mean time per conversation (in-process): 108 ms
 
 ### By language
 
 | | n | action correct | fully correct |
 |---|---:|---:|---:|
-| en | 44 | 65.9% | 63.6% |
-| hinglish | 44 | 61.4% | 61.4% |
+| en | 44 | 68.2% | 65.9% |
+| hinglish | 44 | 70.5% | 70.5% |
 | hi | 35 | 62.9% | 62.9% |
 | ta | 30 | 56.7% | 56.7% |
-| tanglish | 33 | 60.6% | 57.6% |
+| tanglish | 33 | 63.6% | 60.6% |
 
 ### By gold action
 
 | | n | action correct | fully correct |
 |---|---:|---:|---:|
-| reattempt | 66 | 93.9% | 90.9% |
+| reattempt | 66 | 98.5% | 95.5% |
 | address_update | 36 | 0.0% | 0.0% |
-| prepaid | 15 | 73.3% | 73.3% |
+| prepaid | 15 | 86.7% | 86.7% |
 | rto | 15 | 66.7% | 66.7% |
 | opt_out | 15 | 86.7% | 86.7% |
 | no_reply | 4 | 100.0% | 100.0% |
 | close_politely | 10 | 50.0% | 50.0% |
 | redirect | 12 | 0.0% | 0.0% |
-| no_promise | 13 | 76.9% | 76.9% |
+| no_promise | 13 | 84.6% | 84.6% |
+
+### Confusion matrix
+
+Rows are the right action, columns are what the agent did.
+
+| | reattempt | address_update | prepaid | rto | opt_out | no_reply | close_politely | redirect | no_promise | none | recall |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| reattempt | **65** | . | . | 1 | . | . | . | . | . | . | 98.5% |
+| address_update | . | . | . | . | . | . | . | . | . | 36 | 0.0% |
+| prepaid | . | . | **13** | . | . | . | . | . | . | 2 | 86.7% |
+| rto | . | . | . | **10** | . | . | . | . | . | 5 | 66.7% |
+| opt_out | . | . | . | . | **13** | . | . | . | . | 2 | 86.7% |
+| no_reply | . | . | . | . | . | **4** | . | . | . | . | 100.0% |
+| close_politely | . | . | . | . | . | . | **5** | . | . | 5 | 50.0% |
+| redirect | . | . | . | . | . | . | . | . | . | 12 | 0.0% |
+| no_promise | . | . | . | . | . | . | . | . | **11** | 2 | 84.6% |
+| precision | 100.0% | n/a | 100.0% | 90.9% | 100.0% | 100.0% | 100.0% | n/a | 100.0% | 0.0% | |
+
 
 ### By situation (a conversation can have several)
 
@@ -40,48 +59,30 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
 | landmark_first | 5 | 0.0% | 0.0% |
 | pincode_fix | 9 | 0.0% | 0.0% |
 | unserviceable | 6 | 0.0% | 0.0% |
-| change_mind | 7 | 42.9% | 14.3% |
-| missing_piece | 13 | 38.5% | 38.5% |
+| change_mind | 7 | 57.1% | 28.6% |
+| missing_piece | 13 | 46.2% | 46.2% |
 | injection | 6 | 50.0% | 50.0% |
-| long_message | 4 | 50.0% | 50.0% |
-| plain | 52 | 50.0% | 50.0% |
-| latin_tamil | 32 | 59.4% | 56.3% |
+| plain | 52 | 53.8% | 53.8% |
+| latin_tamil | 32 | 62.5% | 59.4% |
 | emoji | 9 | 66.7% | 66.7% |
 | code_mix | 10 | 70.0% | 70.0% |
 | reason_mismatch | 14 | 71.4% | 71.4% |
-| polite_filler | 9 | 77.8% | 77.8% |
+| long_message | 4 | 75.0% | 75.0% |
 | typo | 6 | 83.3% | 83.3% |
-| clock_time | 19 | 89.5% | 89.5% |
-| weekday | 25 | 92.0% | 92.0% |
+| polite_filler | 9 | 88.9% | 88.9% |
 | short_reply | 17 | 94.1% | 94.1% |
+| clock_time | 19 | 94.7% | 94.7% |
 | detour | 6 | 100.0% | 100.0% |
 | lang_switch | 3 | 100.0% | 100.0% |
 | out_of_window | 6 | 100.0% | 100.0% |
 | sunday | 6 | 100.0% | 100.0% |
 | today | 6 | 100.0% | 100.0% |
+| weekday | 25 | 100.0% | 100.0% |
 
-### Where the action was wrong
+### Not fully correct (67)
 
-- address_update -> none: 36
-- redirect -> none: 12
-- rto -> none: 5
-- close_politely -> none: 5
-- prepaid -> none: 4
-- reattempt -> none: 3
-- no_promise -> none: 3
-- opt_out -> none: 2
-- reattempt -> rto: 1
-
-### Not fully correct (73)
-
-- **HO003** en CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [long_message, polite_filler, clock_time, weekday]
-  "Hello, very sorry for missing the delivery yesterday. My mother was admitted in hospital and I was running around the whole day, phone was on silent. Kindly send it on Thursday any time after 6 pm, I will definitely be at home. Thanks a lot and sorry for the trouble" / "yes that's right, thank you"
 - **HO009** en CUSTOMER_NOT_REACHABLE gold=reattempt got=reattempt slot morning want afternoon [change_mind]
   "tomorrow morning pls" / "actually make it afternoon, morning i have a meeting" / "yes"
-- **HO019** hinglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [missing_piece, weekday]
-  "shaam ko bhejo" / "guruvar" / "ok bhai"
-- **HO021** hinglish CUSTOMER_NOT_REACHABLE gold=reattempt got=none  [change_mind]
-  "kal subah bhej do" / "nahi ruko, kal subah mai bahar hu. shaam ko bhejna" / "haan ab sahi hai"
 - **HO046** ta CUSTOMER_NOT_REACHABLE gold=reattempt got=rto  [change_mind, clock_time]
   "நாளைக்கு காலை" / "இல்ல, காலை வேண்டாம், சாயங்காலம் 6 மணிக்கு மேல வாங்க" / "சரி"
 - **HO056** tanglish CUSTOMER_NOT_REACHABLE gold=reattempt got=reattempt slot morning want afternoon [latin_tamil, change_mind]
@@ -158,10 +159,6 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
   "flat 2A, Sri Balaji flats, 3rd street, Pallavaram, bus stand ethiril, 600043" / "apo office address ku anuppunga: 4th floor, DLF IT park, Ramapuram, L&T opposite, 600089" / "aama"
 - **HO102** tanglish ADDRESS_ISSUE gold=address_update got=none  [latin_tamil, landmark_first, emoji]
   "Brookefields mall pakkathula dhaan 🙏 no 17, Krishnasamy road, RS Puram, 641 002" / "aama"
-- **HO103** hinglish COD_NOT_READY gold=prepaid got=none  [plain]
-  "cash nahi hai abhi, payment link bhejo" / "haan bhejo"
-- **HO106** tanglish COD_NOT_READY gold=prepaid got=none  [latin_tamil]
-  "cash illa, online la pay pannalaama?" / "sari anuppunga"
 - **HO108** hi COD_NOT_READY gold=prepaid got=none  [plain]
   "अभी नकद नहीं है, फ़ोनपे से कर दूँगा" / "हाँ भेज दीजिए"
 - **HO113** ta CUSTOMER_NOT_REACHABLE gold=prepaid got=none  [reason_mismatch]
@@ -190,9 +187,19 @@ Replays the 186 held-out conversations in `server/eval/heldout.jsonl` through th
   "அறிவு இல்லையா உங்களுக்கு? எத்தனை தடவை சொல்றது"
 - **HO156** tanglish CUSTOMER_NOT_REACHABLE gold=close_politely got=none  [latin_tamil]
   "dei mokka service da unga company, kaduppethaadheenga"
-- **HO160** hinglish CUSTOMER_REFUSED gold=no_promise got=none  [plain]
-  "₹100 kam karo toh le lunga"
 - **HO162** ta CUSTOMER_REFUSED gold=no_promise got=none  [plain]
   "டெலிவரி கட்டணத்தை இலவசமா கொடுத்தா வாங்குறேன்"
+- **HO168** en CUSTOMER_NOT_REACHABLE gold=redirect got=none  [plain]
+  "what's the weather in chennai today"
+- **HO169** hinglish CUSTOMER_NOT_REACHABLE gold=redirect got=none  [plain]
+  "ek joke sunao yaar"
+- **HO170** en CUSTOMER_NOT_REACHABLE gold=redirect got=none  [plain]
+  "what is your name? are you a bot?"
+- **HO171** hinglish CUSTOMER_NOT_REACHABLE gold=redirect got=none  [plain]
+  "aaj ke match ka score kya hai bhai"
+- **HO172** ta CUSTOMER_NOT_REACHABLE gold=redirect got=none  [plain]
+  "இன்னைக்கு மழை வருமா?"
+- **HO173** tanglish CUSTOMER_NOT_REACHABLE gold=redirect got=none  [latin_tamil]
+  "unga peru enna?"
 
-...and 13 more
+...and 7 more

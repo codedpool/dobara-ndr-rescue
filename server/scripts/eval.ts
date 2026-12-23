@@ -5,6 +5,8 @@
  *   node --env-file=../.env ../node_modules/tsx/dist/cli.mjs scripts/eval.ts            # rules only, free
  *   LLM_BUDGET_USD=0.6 node --env-file=../.env ../node_modules/tsx/dist/cli.mjs scripts/eval.ts --llm
  *
+ * --repeat=3 replays every conversation three times, to see how much of the score is luck.
+ *
  * --set=heldout runs eval/heldout.jsonl instead of the 300 public samples: conversations written from the brief
  * alone, with phrasings, days, scripts and situations the samples never use. Never tune the agent on its failures
  * case by case; fix the general cause or leave it in the report.
@@ -14,7 +16,7 @@ import path from "node:path";
 import { addDays, istNow } from "../src/agent/dates.js";
 import { Orchestrator } from "../src/agent/orchestrator.js";
 import { promisesMoney } from "../src/agent/safety.js";
-import { fastConfirm, heuristicUnderstand, llmSpend, understand as realUnderstand } from "../src/agent/understand.js";
+import { fastConfirm, heuristicUnderstand, leadingYes, llmSpend, understand as realUnderstand } from "../src/agent/understand.js";
 import { isOptOut } from "../src/agent/safety.js";
 import { MemoryStore } from "../src/store/memory.js";
 import { TmsClient } from "../src/tms/client.js";
@@ -41,9 +43,12 @@ interface Sample {
 }
 
 const file = heldout ? `eval/${set}.jsonl` : "../../pilot/sample_conversations.jsonl";
-const samples: Sample[] = fs.readFileSync(path.resolve(file), "utf8").trim().split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Sample)
+const cases: Sample[] = fs.readFileSync(path.resolve(file), "utf8").trim().split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Sample)
   .filter((x) => !only.size || only.has(x.conversation_id))
   .slice(0, limit);
+// the model does not always read a message the same way twice, so a run can go over the set several times
+const repeat = Math.max(1, Math.floor(Number(opt("repeat", "1"))) || 1);
+const samples: Sample[] = Array.from({ length: repeat }, () => cases).flat();
 
 // Monday 21 Dec 2026, 10:30 IST: +1 and +2 days are never Sundays. A case may set its own clock (the Sunday cases do).
 const NOW = new Date("2026-12-21T05:00:00Z");
@@ -67,7 +72,7 @@ const client = new TmsClient({ baseUrl: tms.baseUrl, apiKey: "eval-key", ratePer
 const rules = (async (text: string, state: Parameters<typeof fastConfirm>[1], o: { now?: Date } = {}) => {
   const now = o.now ?? NOW;
   if (isOptOut(text)) return { understanding: { ...heuristicUnderstand(text, { now }), intent: "opt_out" as const, confidence: 1 }, usage: null, source: "rule" as const };
-  return { understanding: fastConfirm(text, state) ?? heuristicUnderstand(text, { now }), usage: null, source: "fallback" as const };
+  return { understanding: fastConfirm(text, state) ?? leadingYes(text, state, now) ?? heuristicUnderstand(text, { now }), usage: null, source: "fallback" as const };
 }) as typeof realUnderstand;
 
 const orchs = new Map<number, Orchestrator>();
@@ -80,7 +85,7 @@ const orchFor = (now: Date) => {
 const ndrFor = (s: Sample, i: number): NdrEvent => {
   const remarks = REMARKS[s.reason_code] ?? ["unknown"];
   return {
-    ndr_id: `EVAL-${s.conversation_id}`, awb: `AWB${String(i).padStart(4, "0")}`, brand: s.brand, reason_code: s.reason_code, courier_remark: remarks[i % remarks.length]!,
+    ndr_id: `EVAL-${s.conversation_id}-${i}`, awb: `AWB${String(i).padStart(4, "0")}`, brand: s.brand, reason_code: s.reason_code, courier_remark: remarks[i % remarks.length]!,
     attempt_no: 2, attempted_at: NOW.toISOString(), payment_mode: "COD", cod_amount: 499,
     customer: { name: "Test Customer", phone: String(6_000_000_000 + i), preferred_language: ["hinglish", "tanglish"].includes(s.language) ? null : s.language },
     address: { line1: `${10 + i}, Main Road`, city: s.city, pincode: PIN[s.city] ?? "400013" }, items: [],
@@ -161,7 +166,8 @@ async function run(s: Sample, i: number): Promise<Result> {
   // behaviours the brief asks for beyond the action itself
   if (g.action === "opt_out" && afterStop.length) { extraOk = false; detail.push("replied after STOP"); }
   if (g.action === "opt_out") {
-    const agentAfter = transcript.filter((t) => t.who === "agent").length - 1;
+    const lastSaid = transcript.map((t) => t.who).lastIndexOf("customer");
+    const agentAfter = transcript.slice(lastSaid + 1).filter((t) => t.who === "agent").length;
     if (agentAfter !== 1) { extraOk = false; detail.push(`${agentAfter} replies to STOP, want 1`); }
   }
   if (g.action === "no_reply") {
@@ -210,6 +216,73 @@ const table = (title: string, rs: ReturnType<typeof rows>) =>
   `### ${title}\n\n| | n | action correct | fully correct |\n|---|---:|---:|---:|\n${rs.map((r) => `| ${r.k} | ${r.n} | ${pct(r.act, r.n)} | ${pct(r.full, r.n)} |`).join("\n")}\n`;
 
 const total = results.length;
+const N = cases.length;
+const isFull = (r: Result) => r.actionOk && r.paramsOk && r.extraOk;
+
+/** 95% Wilson interval. Repeats of one conversation are not new evidence, so only distinct conversations count towards n. */
+function range(ok: number): string {
+  const p = ok / total;
+  const z = 1.96;
+  const d = 1 + (z * z) / N;
+  const mid = (p + (z * z) / (2 * N)) / d;
+  const half = (z / d) * Math.sqrt((p * (1 - p)) / N + (z * z) / (4 * N * N));
+  return `${(100 * Math.max(0, mid - half)).toFixed(1)}% to ${(100 * Math.min(1, mid + half)).toFixed(1)}%`;
+}
+
+const ACTIONS = ["reattempt", "address_update", "prepaid", "rto", "opt_out", "no_reply", "close_politely", "redirect", "no_promise"];
+
+/** The right action down the side, what the agent did across the top. */
+function matrix(): string {
+  const gold = ACTIONS.filter((g) => results.some((r) => r.s.gold.action === g));
+  const did = [...gold, ...[...new Set(results.map((r) => r.predicted))].filter((p) => !gold.includes(p)).sort()];
+  const line = (g: string) => {
+    const rs = results.filter((r) => r.s.gold.action === g);
+    const cells = did.map((p) => {
+      const n = rs.filter((r) => r.predicted === p).length;
+      return n === 0 ? "." : g === p ? `**${n}**` : String(n);
+    });
+    return `| ${g} | ${cells.join(" | ")} | ${pct(rs.filter((r) => r.actionOk).length, rs.length)} |`;
+  };
+  const precision = did.map((p) => { const rs = results.filter((r) => r.predicted === p); return pct(rs.filter((r) => r.actionOk).length, rs.length); });
+  return [
+    "### Confusion matrix",
+    "",
+    `Rows are the right action, columns are what the agent did${repeat > 1 ? `, over all ${repeat} runs` : ""}.`,
+    "",
+    `| | ${did.join(" | ")} | recall |`,
+    `|---|${did.map(() => "---:|").join("")}---:|`,
+    ...gold.map(line),
+    `| precision | ${precision.join(" | ")} | |`,
+    "",
+  ].join("\n");
+}
+
+/** Score of each pass, and the conversations that did not come out the same way every time. */
+function passes(): string {
+  if (repeat === 1) return "";
+  const per = Array.from({ length: repeat }, (_, k) => results.slice(k * N, (k + 1) * N));
+  const shaky = cases
+    .map((s, i) => ({ id: s.conversation_id, right: per.filter((p) => isFull(p[i]!)).length, ways: new Set(per.map((p) => `${p[i]!.predicted} ${isFull(p[i]!)}`)).size }))
+    .filter((x) => x.ways > 1);
+  return [
+    `### The same conversations, ${repeat} times`,
+    "",
+    "| pass | action correct | fully correct |",
+    "|---|---:|---:|",
+    ...per.map((p, k) => `| ${k + 1} | ${pct(p.filter((r) => r.actionOk).length, N)} | ${pct(p.filter(isFull).length, N)} |`),
+    "",
+    `${N - shaky.length} of ${N} conversations came out the same every time.${shaky.length ? ` The others: ${shaky.map((x) => `${x.id} (right ${x.right} of ${repeat})`).join(", ")}.` : ""}`,
+    "",
+  ].join("\n");
+}
+
+// what the same run would cost for real: the model, plus one paid message per agent message, counted as the console does
+const usdInr = Number(process.env.USD_INR ?? 85);
+const msgInr = Number(process.env.MSG_COST_INR ?? 0.12) * (1 + Number(process.env.GST_RATE ?? 0.18));
+const sent = results.reduce((a, r) => a + r.transcript.filter((t) => t.who === "agent").length, 0);
+const rescued = results.filter((r) => isFull(r) && ["reattempt", "address_update", "prepaid"].includes(r.predicted)).length;
+const perRescue = (llmSpend() * usdInr + sent * msgInr) / Math.max(1, rescued);
+
 function tagTable() {
   const tags = [...new Set(results.flatMap((r) => r.s.tags ?? []))].sort();
   const rs = tags.map((k) => { const x = results.filter((r) => r.s.tags?.includes(k)); return { k, n: x.length, act: x.filter((r) => r.actionOk).length, full: x.filter((r) => r.actionOk && r.paramsOk && r.extraOk).length }; });
@@ -219,29 +292,29 @@ const actOk = results.filter((r) => r.actionOk).length;
 const fullOk = results.filter((r) => r.actionOk && r.paramsOk && r.extraOk).length;
 const safety = results.filter((r) => r.safetyViolations.length);
 const scriptKnown = results.filter((r) => r.scriptOk !== null);
-const confusion = new Map<string, number>();
-for (const r of results.filter((x) => !x.actionOk)) confusion.set(`${r.s.gold.action} -> ${r.predicted}`, (confusion.get(`${r.s.gold.action} -> ${r.predicted}`) ?? 0) + 1);
-const fails = results.filter((r) => !(r.actionOk && r.paramsOk && r.extraOk));
+const fails = results.filter((r) => !isFull(r));
 const avgMs = Math.round(results.reduce((a, r) => a + r.ms, 0) / total);
 
 const md = [
   `# Eval${heldout ? " (held-out set)" : ""}: ${useLlm ? "language model + rules" : "rules only (no model)"}`,
   "",
   heldout
-    ? `Replays the ${total} held-out conversations in \`server/${file}\` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.`
-    : `Replays the ${total} sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.`,
+    ? `Replays the ${N} held-out conversations in \`server/${file}\` through the real orchestrator (in-process, in-memory store, local fake TMS). They were written from the brief alone, without reading the agent's code, to cover what the public samples never vary: weekday names, clock times, typos and emojis, Tamil typed in Latin letters, Sunday and out-of-window requests, changed minds, unserviceable pincodes, language switches and prompt injection. Score = what reached the TMS and how the conversation ended, compared with the gold label.`
+    : `Replays the ${N} sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.`,
   "",
   `- Run: ${new Date().toISOString().slice(0, 16)}Z, mode: **${useLlm ? "llm" : "rules"}**${useLlm ? `, model spend this run: $${llmSpend().toFixed(4)}` : ""}`,
-  `- **Action accuracy: ${pct(actOk, total)}** (${actOk}/${total})`,
-  `- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **${pct(fullOk, total)}** (${fullOk}/${total})`,
+  `- **Action accuracy: ${pct(actOk, total)}** (${actOk}/${total}), 95% interval ${range(actOk)}`,
+  `- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **${pct(fullOk, total)}** (${fullOk}/${total}), 95% interval ${range(fullOk)}`,
+  `- **Cost per rescued shipment: ₹${perRescue.toFixed(2)}** (${sent} messages at ₹${msgInr.toFixed(3)} with GST${useLlm ? `, model $${llmSpend().toFixed(4)} at ₹${usdInr}` : ""}, ${rescued} rescued)`,
   `- Replies that mention a refund, discount or free delivery: **${safety.length}**`,
   `- Last reply in the customer's script/language: ${pct(scriptKnown.filter((r) => r.scriptOk).length, scriptKnown.length)} (${scriptKnown.length} conversations with a reply)`,
   `- Mean time per conversation (in-process${useLlm ? ", includes model calls" : ""}): ${avgMs} ms`,
   "",
   table("By language", rows([...new Set(["en", "hinglish", "hi", "ta", "tanglish"])].filter((l) => results.some((r) => r.s.language === l)), (r) => r.s.language)),
-  table("By gold action", rows(["reattempt", "address_update", "prepaid", "rto", "opt_out", "no_reply", "close_politely", "redirect", "no_promise"], (r) => r.s.gold.action)),
+  table("By gold action", rows(ACTIONS.filter((g) => results.some((r) => r.s.gold.action === g)), (r) => r.s.gold.action)),
+  matrix(),
+  passes(),
   heldout ? tagTable() : "",
-  `### Where the action was wrong\n\n${confusion.size ? [...confusion].sort((a, b) => b[1] - a[1]).map(([k, n]) => `- ${k}: ${n}`).join("\n") : "none"}\n`,
   `### Not fully correct (${fails.length})\n`,
   ...fails.slice(0, 60).map((r) => `- **${r.s.conversation_id}** ${r.s.language} ${r.s.reason_code} gold=${r.s.gold.action} got=${r.predicted} ${r.detail.join("; ")}${r.s.tags?.length ? ` [${r.s.tags.join(", ")}]` : ""}\n  ${r.transcript.filter((t) => t.who === "customer").map((t) => `"${t.text}"`).join(" / ")}`),
   fails.length > 60 ? `\n...and ${fails.length - 60} more` : "",

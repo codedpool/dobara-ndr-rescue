@@ -20,6 +20,8 @@ export interface Understanding {
   script: "latin" | "devanagari" | "tamil" | "other";
   intent: Intent;
   datePhrase: string | null;
+  /** The model's pick from the valid days; used only when our own parser cannot read the customer's words. */
+  day?: string | null;
   slot: Slot | null;
   anyTime: boolean;
   line1: string | null;
@@ -71,6 +73,8 @@ export interface Ctx {
   execute(req: WriteRequest, state: DialogueState): Promise<WriteResult>;
   /** What the brand lets the agent say and do. Unset: the defaults, everything allowed. */
   policy?: BrandPolicy;
+  /** Cash due at the door, for customers who ask. */
+  codAmount?: number;
 }
 
 export interface StepResult {

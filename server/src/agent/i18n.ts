@@ -14,6 +14,7 @@ export interface P {
   tone?: Tone;
   name?: string;
   brand?: string;
+  amount?: string;
   dates?: string;
   date?: string;
   slot?: string;
@@ -314,6 +315,18 @@ export const T = {
     hinglish: (p) => `Main ek automated assistant hoon aur yahan sirf aapki delivery mein madad kar sakta hoon. ${p.reprompt}`,
     hi: (p) => `मैं एक ऑटोमेटेड असिस्टेंट हूँ और यहाँ केवल आपकी डिलीवरी में मदद कर सकता हूँ। ${p.reprompt}`,
     ta: (p) => `நான் ஒரு தானியங்கி உதவியாளர், இங்கே உங்கள் டெலிவரி தொடர்பாக மட்டுமே உதவ முடியும். ${p.reprompt}`,
+  },
+  answer_who: {
+    en: (p) => `This is ${p.brand}'s delivery support, an automated assistant, about the order our courier couldn't deliver. We will never ask you for an OTP, PIN or card number.`,
+    hinglish: (p) => `Main ${p.brand} delivery support ka automated assistant hoon. Aapka ek order deliver nahi ho paya, ye baat usi ke baare mein hai. Hum aapse kabhi OTP, PIN ya card number nahi maangenge.`,
+    hi: (p) => `मैं ${p.brand} डिलीवरी सपोर्ट का ऑटोमेटेड असिस्टेंट हूँ। आपका एक ऑर्डर डिलीवर नहीं हो पाया, यह बात उसी के बारे में है। हम आपसे कभी OTP, PIN या कार्ड नंबर नहीं माँगेंगे।`,
+    ta: (p) => `நான் ${p.brand} டெலிவரி சப்போர்ட்டின் தானியங்கி உதவியாளர். டெலிவரி செய்ய முடியாமல் போன உங்கள் ஆர்டர் பற்றிப் பேசுகிறேன். OTP, PIN அல்லது கார்டு எண்ணை நாங்கள் ஒருபோதும் கேட்க மாட்டோம்.`,
+  },
+  answer_amount: {
+    en: (p) => `The amount to pay on delivery is ₹${p.amount}.`,
+    hinglish: (p) => `Delivery par aapko ₹${p.amount} dene hain.`,
+    hi: (p) => `डिलीवरी पर आपको ₹${p.amount} देने हैं।`,
+    ta: (p) => `டெலிவரியின் போது ₹${p.amount} செலுத்த வேண்டும்.`,
   },
   no_promise: {
     en: (p) => `I'm sorry, I can't change the price or payment terms of this order. What I can do is arrange a new delivery attempt or a return of the order. ${p.reprompt}`,

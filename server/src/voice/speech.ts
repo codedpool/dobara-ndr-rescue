@@ -23,6 +23,7 @@ const MONTH_NAMES: Record<Lang, string> = {
   hi: "जनवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर",
   ta: "ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்",
 };
+const RUPEES: Record<Lang, string> = { en: "rupees", hinglish: "rupaye", hi: "रुपये", ta: "ரூபாய்" };
 const OR: Record<Lang, string> = { en: "or", hinglish: "ya", hi: "या", ta: "அல்லது" };
 
 const LINK_SPOKEN: Record<Lang, string> = {
@@ -83,6 +84,7 @@ export function toSpoken(text: string, lang: Lang, opts: { quoteCodes?: boolean 
     return s;
   }).join(" ");
   t = t.replace(/(\p{L}[\p{L}\p{M}]*)\/(\p{L}[\p{L}\p{M}]*)/gu, `$1 ${OR[lang]} $2`); // house/flat
+  t = t.replace(/₹\s?([\d,]+)/g, (_m, n: string) => `${n.replace(/,/g, "")} ${RUPEES[lang]}`);
   t = t.replace(/(\d)-digit/g, "$1 digit");
   t = t.replace(/(?<!\d)(\d{6})(?!\d)/g, (_m, d: string) => (opts.quoteCodes ? `"${d.split("").join(" ")}"` : d.split("").join(" ")));
   // brackets become pauses

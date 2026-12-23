@@ -82,3 +82,14 @@ describe("what we hear", () => {
     expect(looksInvented("कल शाम", "hinglish")).toBe(false);
   });
 });
+
+describe("answers to questions, spoken", () => {
+  it("says an amount in rupees", () => {
+    expect(toSpoken("The amount to pay on delivery is ₹1,499.", "en")).toBe("The amount to pay on delivery is 1499 rupees.");
+    expect(toSpoken("டெலிவரியின் போது ₹499 செலுத்த வேண்டும்.", "ta")).toContain("499 ரூபாய்");
+  });
+  it("speaks about itself as the voice does", () => {
+    expect(toSpoken(render("answer_who", "hinglish", { brand: "Wakefit" }), "hinglish")).not.toMatch(/raha hoon|sakta/);
+    expect(toSpoken(render("answer_who", "hi", { brand: "Wakefit" }), "hi")).not.toMatch(/रहा हूँ|सकता/);
+  });
+});

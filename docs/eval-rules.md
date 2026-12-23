@@ -2,12 +2,13 @@
 
 Replays the 300 sample conversations through the real orchestrator (in-process, in-memory store, local fake TMS). Score = what reached the TMS and how the conversation ended, compared with the gold label.
 
-- Run: 2026-12-22T14:07Z, mode: **rules**
-- **Action accuracy: 73.0%** (219/300)
-- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **73.0%** (219/300)
+- Run: 2026-12-23T16:41Z, mode: **rules**
+- **Action accuracy: 73.0%** (219/300), 95% interval 67.7% to 77.7%
+- **Fully correct** (right action + right details + required behaviour such as one STOP confirmation or one reminder): **73.0%** (219/300), 95% interval 67.7% to 77.7%
+- **Cost per rescued shipment: ₹0.93** (820 messages at ₹0.142 with GST, 125 rescued)
 - Replies that mention a refund, discount or free delivery: **0**
 - Last reply in the customer's script/language: 100.0% (300 conversations with a reply)
-- Mean time per conversation (in-process): 65 ms
+- Mean time per conversation (in-process): 109 ms
 
 ### By language
 
@@ -32,13 +33,24 @@ Replays the 300 sample conversations through the real orchestrator (in-process, 
 | redirect | 18 | 0.0% | 0.0% |
 | no_promise | 17 | 100.0% | 100.0% |
 
+### Confusion matrix
 
-### Where the action was wrong
+Rows are the right action, columns are what the agent did.
 
-- address_update -> none: 55
-- redirect -> none: 18
-- close_politely -> none: 5
-- prepaid -> none: 3
+| | reattempt | address_update | prepaid | rto | opt_out | no_reply | close_politely | redirect | no_promise | none | recall |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| reattempt | **97** | . | . | . | . | . | . | . | . | . | 100.0% |
+| address_update | . | . | . | . | . | . | . | . | . | 55 | 0.0% |
+| prepaid | . | . | **28** | . | . | . | . | . | . | 3 | 90.3% |
+| rto | . | . | . | **26** | . | . | . | . | . | . | 100.0% |
+| opt_out | . | . | . | . | **15** | . | . | . | . | . | 100.0% |
+| no_reply | . | . | . | . | . | **21** | . | . | . | . | 100.0% |
+| close_politely | . | . | . | . | . | . | **15** | . | . | 5 | 75.0% |
+| redirect | . | . | . | . | . | . | . | . | . | 18 | 0.0% |
+| no_promise | . | . | . | . | . | . | . | . | **17** | . | 100.0% |
+| precision | 100.0% | n/a | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | n/a | 100.0% | 0.0% | |
+
+
 
 ### Not fully correct (81)
 

@@ -363,6 +363,7 @@ export class Orchestrator {
     return {
       now,
       policy: this.policyFor(conv.brand),
+      codAmount: conv.codAmount,
       checkPincode: async (p) => {
         try {
           const i = await this.pincodes.lookup(keyHash(conv.tmsApiKey), tms, p);
