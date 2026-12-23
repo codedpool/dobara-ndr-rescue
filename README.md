@@ -117,7 +117,7 @@ docker run --env-file .env -p 8080:8080 dobara
 ### Tests and evals
 
 ```bash
-npm test                                         # 418 tests, no network
+npm test                                         # 435 tests, no network
 npm run typecheck
 PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
 
