@@ -278,7 +278,7 @@ export class TmsClient {
 
   // ---- transport ---------------------------------------------------------
 
-  private async request<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, o: RequestOptions): Promise<{ data: T; replay: boolean; verified: boolean }> {
+  private async request<T>(schema: z.ZodType<T>, o: RequestOptions): Promise<{ data: T; replay: boolean; verified: boolean }> {
     const isWrite = o.method !== "GET";
     let ambiguous = false;
     let lastStatus: number | null = null;

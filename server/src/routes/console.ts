@@ -34,7 +34,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const loginBody = z.object({ name: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N} ._'-]+$/u, "letters, numbers and spaces only"), password: z.string().max(200).default("") });
 const textBody = z.object({ text: z.string().min(1).max(2000) });
-const actionBody: z.ZodType<HumanAction, z.ZodTypeDef, unknown> = z.discriminatedUnion("action", [
+const actionBody: z.ZodType<HumanAction> = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reattempt"), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), slot: z.enum(["morning", "afternoon", "evening"]) }),
   z.object({ action: z.literal("address"), line1: z.string().max(200), landmark: z.string().max(200), pincode: z.string().max(10) }),
   z.object({ action: z.literal("prepaid") }),
@@ -177,7 +177,7 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
       return { token, path: `/c/${token}` };
     });
 
-    const withConv = <B>(handler: (id: string, agent: string, body: B) => Promise<unknown>, schema?: z.ZodType<B, z.ZodTypeDef, unknown>) =>
+    const withConv = <B>(handler: (id: string, agent: string, body: B) => Promise<unknown>, schema?: z.ZodType<B>) =>
       async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
         if (!UUID.test(req.params.id)) return reply.code(404).send({ error: "not_found", message: "no such conversation" });
         let body = undefined as B;
