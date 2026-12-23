@@ -1,3 +1,4 @@
+import { TWO } from "../components/brand";
 import { C, dots, Joint, LINE } from "./ink";
 
 /** Everyone in the story. Each figure is drawn around its own feet: x=0 centre, y=0 ground, up is negative. */
@@ -14,8 +15,8 @@ export const Parcel = ({ s = 1 }: { s?: number }) => (
 /** A folded note: this is cash on delivery, after all. */
 const Note = () => <g transform="translate(0 42)"><path d="M-17-8h34v18h-34z" fill="#c9ecd8" {...LINE} strokeWidth="2.500" /><circle cy="1" r="5" fill="none" stroke={C.green} strokeWidth="2.500" /></g>;
 
-/** The mark: three lines of a docket. */
-const Mark = () => <path d="M0 0h26M0 9h17M0 18h26" stroke={C.ink} strokeWidth="5" strokeLinecap="round" />;
+/** The mark, as painted on the box. */
+const Mark = () => <path d={TWO} transform="translate(-10-15) scale(1.75)" fill={C.ink} />;
 
 /** Rider's head, facing right. Origin at the neck. Open-face helmet, moustache, no visor, so he can look things over. */
 const RiderHead = () => (

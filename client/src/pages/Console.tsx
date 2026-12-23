@@ -42,7 +42,7 @@ export function ConsoleApp({ path }: { path: string }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <Link className="wordmark" href="/console" aria-label="Dobara, conversations"><Logo size={28} ground="transparent" /><span className="wm-text">Dobara</span></Link>
+        <Link className="wordmark" href="/console" aria-label="Dobara, conversations"><Logo size={28} /><span className="wm-text">Dobara</span></Link>
         <nav className="tabs" aria-label="Console">
           <Link className="tab" href="/console" aria-current={!onMetrics && !onBrands ? "page" : undefined}>Conversations</Link>
           <Link className="tab" href="/console/metrics" aria-current={onMetrics ? "page" : undefined}>Metrics</Link>
