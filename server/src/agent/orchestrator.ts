@@ -409,7 +409,8 @@ export class Orchestrator {
     const quiet = { conversation: conv, messages: [] as string[] };
     if (conv.status !== "active") return quiet;
     if (conv.mode === "human" && conv.leaseUntil && conv.leaseUntil > now) return quiet;
-    if (await this.isSuppressed(conv)) return quiet;
+    // they said STOP on another shipment: nothing will ever be sent, so nothing is due either
+    if (await this.isSuppressed(conv)) return conv.reminderDueAt ? { conversation: await this.store.updateConversation(conv.id, { reminderDueAt: null }), messages: [] } : quiet;
 
     // a call that nobody picked up, or that is still going
     let last = this.deps.voice ? (await this.store.listCalls(conv.id))[0] : undefined;

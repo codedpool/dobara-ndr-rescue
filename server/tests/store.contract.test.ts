@@ -130,6 +130,19 @@ function contract(name: string, make: () => Store) {
       for (const x of [live, done, bot]) expect(ids).not.toContain(x);
     });
 
+    it("knows when the next thing is due", async () => {
+      const early = new Date("2001-01-01T00:00:00Z"), later = new Date("2001-01-02T00:00:00Z"), first = new Date("2000-01-01T00:00:00Z");
+      const make = async (p: Parameters<Store["updateConversation"]>[1]) => (await s.updateConversation((await s.createConversation(sample())).id, p)).id;
+      // none of these count: finished, or a person's
+      await make({ status: "closed", reminderDueAt: first });
+      await make({ status: "resolved", mode: "human", leaseUntil: first });
+      const reminder = await make({ reminderDueAt: later });
+      expect(await s.nextDueAt()).toEqual(later);
+      const hold = await make({ mode: "human", humanOwner: "asha", leaseUntil: early, reminderDueAt: first });
+      expect(await s.nextDueAt()).toEqual(early);
+      for (const id of [reminder, hold]) await s.updateConversation(id, { status: "closed" });
+    });
+
     it("lists whoever is waiting for a person first, and nobody a colleague is already with", async () => {
       const brand = `W${tag}`;
       const make = async (p: Parameters<Store["updateConversation"]>[1]) => (await s.updateConversation((await s.createConversation(sample({ brand }))).id, p)).id;

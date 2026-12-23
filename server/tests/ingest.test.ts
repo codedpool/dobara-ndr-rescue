@@ -92,6 +92,28 @@ describe("NDR intake", () => {
   });
 });
 
+describe("leaving the database alone", () => {
+  it("once everything is queued and drained, polling and draining make no queries until something new turns up", async () => {
+    let now = new Date("2026-12-22T05:00:00Z");
+    const store = new MemoryStore();
+    const key = `ingest-key-${seq++}`;
+    const c = new TmsClient({ baseUrl: tms.baseUrl, apiKey: key, ratePerMin: 10_000, windowMs: 1000, timeoutMs: 2000, baseDelayMs: 1, maxDelayMs: 5 });
+    const orch = new Orchestrator({ store, tmsFor: () => c, now: () => now });
+    const ing = new Ingestor({ store, orch, tmsFor: () => c, keys: [key], maxNewPerCycle: 100, now: () => now });
+    await ing.poll();
+    while (await ing.drain(50)) { /* until it is empty */ }
+    now = new Date(now.getTime() + 10 * 60_000);
+    const known = vi.spyOn(store, "knownNdrIds"), claim = vi.spyOn(store, "claimNdrs");
+    for (let i = 0; i < 5; i++) { await ing.poll(); await ing.drain(); }
+    expect(known).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
+
+    await c.createSandboxNdr({ reason_code: "CUSTOMER_NOT_REACHABLE" }, `quiet-${seq++}`);
+    expect((await ing.poll()).enqueued).toBe(1);
+    expect(await ing.drain()).toBe(1);
+  });
+});
+
 describe("polling a long list", () => {
   it("finds a new NDR at the end at once, in a handful of requests, and still gets round to every old one", async () => {
     const long = new FakeTms(620); // 13 pages

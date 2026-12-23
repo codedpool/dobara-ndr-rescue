@@ -44,7 +44,7 @@ const orch = new Orchestrator({
 
 const keys = [config.TMS_API_KEY, ...(config.TMS_API_KEYS?.split(",") ?? [])].map((k) => k?.trim()).filter((k): k is string => !!k);
 const ingestor = config.POLL_ENABLED && keys.length ? new Ingestor({ store, orch, tmsFor, keys, maxNewPerCycle: config.POLL_MAX_NEW_PER_CYCLE }) : null;
-const workers = config.WORKERS ? startWorkers({ orch, store, tmsFor, ingestor, pollEverySec: config.POLL_INTERVAL_SEC, recoverAfterSec: config.RECOVER_AFTER_SEC }) : null;
+const workers = config.WORKERS ? startWorkers({ orch, store, tmsFor, ingestor, events, pollEverySec: config.POLL_INTERVAL_SEC, recoverAfterSec: config.RECOVER_AFTER_SEC }) : null;
 
 const app = await buildApp({
   orch, store, tmsFor,

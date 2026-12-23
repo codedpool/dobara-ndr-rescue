@@ -113,6 +113,13 @@ export class MemoryStore implements Store {
       .map((c) => ({ ...c }));
   }
 
+  async nextDueAt() {
+    const times = [...this.convs.values()].flatMap((c) =>
+      c.mode === "bot" ? (c.status === "active" && c.reminderDueAt ? [c.reminderDueAt.getTime()] : [])
+        : c.leaseUntil && !FINISHED.includes(c.status) ? [c.leaseUntil.getTime()] : []);
+    return times.length ? new Date(Math.min(...times)) : null;
+  }
+
   async lapsedTakeovers(now: Date, limit = 50) {
     return [...this.convs.values()]
       .filter((c) => c.mode === "human" && c.leaseUntil && c.leaseUntil <= now && !FINISHED.includes(c.status))

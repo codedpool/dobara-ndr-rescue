@@ -154,6 +154,16 @@ export class PgStore implements Store {
     return rows.map(toConv);
   }
 
+  async nextDueAt() {
+    const c = conversations;
+    const [reminder] = await this.db.select({ at: c.reminderDueAt }).from(c)
+      .where(and(eq(c.status, "active"), eq(c.mode, "bot"), isNotNull(c.reminderDueAt))).orderBy(asc(c.reminderDueAt)).limit(1);
+    const [hold] = await this.db.select({ at: c.leaseUntil }).from(c)
+      .where(and(eq(c.mode, "human"), isNotNull(c.leaseUntil), notInArray(c.status, FINISHED))).orderBy(asc(c.leaseUntil)).limit(1);
+    const times = [reminder?.at, hold?.at].filter((d): d is Date => !!d).map((d) => d.getTime());
+    return times.length ? new Date(Math.min(...times)) : null;
+  }
+
   async lapsedTakeovers(now: Date, limit = 50) {
     const rows = await this.db
       .select()

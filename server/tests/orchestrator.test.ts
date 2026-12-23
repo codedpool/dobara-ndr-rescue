@@ -260,6 +260,20 @@ describe("Orchestrator: silence", () => {
   });
 });
 
+describe("Orchestrator: STOP on another shipment", () => {
+  it("clears the reminder of the customer's other conversations instead of finding it due for ever", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const { conversation: c } = await orch.start(ndr({ awb: "AWB0024" }), "k", { source: "poller", enforceWindow: false });
+    await store.suppress(c.phoneHash, "AWB-OTHER", "stop");
+    clock = new Date("2026-12-22T07:30:00Z");
+    await orch.runDue();
+    expect((await store.getConversation(c.id))!.reminderDueAt).toBeNull();
+    expect((await store.listMessages(c.id)).filter((m) => m.role === "agent")).toHaveLength(1); // the opener only
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+});
+
 describe("Orchestrator: human takeover", () => {
   it("the bot stays quiet while a person holds the lease; only the owner can reply", async () => {
     clock = new Date("2026-12-22T05:00:00Z");

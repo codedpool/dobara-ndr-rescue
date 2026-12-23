@@ -188,10 +188,12 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
   }, [query]);
 
   useEffect(load, [load]);
-  // a safety net if the live stream drops
+  // a safety net if the live stream drops; a tab nobody is looking at waits until they come back
   useEffect(() => {
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
+    const visible = () => { if (!document.hidden) load(); };
+    const t = setInterval(visible, 30_000);
+    document.addEventListener("visibilitychange", visible);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", visible); };
   }, [load]);
 
   const refetch = useThrottled(load, 400);

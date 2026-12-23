@@ -205,6 +205,8 @@ export interface Store {
   listConversations(f?: ConversationFilter): Promise<ConversationRecord[]>;
   updateConversation(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
   dueReminders(now: Date, limit?: number): Promise<ConversationRecord[]>;
+  /** When the next reminder, call or opener falls due, or the next takeover runs out. Null when nothing is waiting. */
+  nextDueAt(): Promise<Date | null>;
   /** Unfinished conversations still marked as a person's although their takeover has run out. */
   lapsedTakeovers(now: Date, limit?: number): Promise<ConversationRecord[]>;
   /** Conversations the agent owes an answer: the customer wrote before `before` and nothing has gone back since. */

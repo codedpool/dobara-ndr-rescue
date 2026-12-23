@@ -16,6 +16,7 @@ export interface IngestorDeps {
 }
 
 const LEASE_MS = 2 * 60_000;
+const LOOK_MS = 2 * LEASE_MS;
 /** Older pages re-read per poll: 40 pages come round about every 20 minutes. */
 const SWEEP_PAGES = 2;
 
@@ -27,8 +28,17 @@ export class Ingestor {
   private readonly byHash: Map<string, string>;
   /** Per key: the last page, how many rows a page holds, and the next older page to re-read. Safe to lose. */
   private readonly place = new Map<string, { last: number; size: number; sweep: number }>();
+  /** Ids known to be in the inbox already, so a poll that finds nothing new never touches the database. */
+  private readonly seen = new Set<string>();
+  /** The inbox may hold work until this moment; after it, draining is pointless until a poll queues something. */
+  private lookUntil: number;
   constructor(private readonly d: IngestorDeps) {
     this.byHash = new Map(d.keys.map((k) => [keyHash(k), k]));
+    this.lookUntil = this.now().getTime() + LOOK_MS; // rows a crashed process had claimed come back within the lease
+  }
+
+  private now(): Date {
+    return this.d.now?.() ?? new Date();
   }
 
   /**
@@ -50,12 +60,16 @@ export class Ingestor {
         const res = await tms.listNdr({ status: "open", page, priority: Priority.poll });
         fetched += res.data.length;
         if (toPageNumber(res.next_page) !== null && res.data.length) at.size = res.data.length;
-        const known = await this.d.store.knownNdrIds(res.data.map((i) => i.ndr_id));
-        const fresh = res.data.filter((i) => !known.has(i.ndr_id));
+        const unseen = res.data.filter((i) => !this.seen.has(i.ndr_id));
+        const known = unseen.length ? await this.d.store.knownNdrIds(unseen.map((i) => i.ndr_id)) : new Set<string>();
+        for (const id of known) this.seen.add(id);
+        const fresh = unseen.filter((i) => !known.has(i.ndr_id));
         const take = fresh.slice(0, room);
         if (take.length) {
           enqueued += await this.d.store.enqueueNdrs(take.map((i) => ({ ndrId: i.ndr_id, tmsKeyHash: h, awb: i.awb, payload: i as Record<string, unknown> })));
           room -= take.length;
+          for (const i of take) this.seen.add(i.ndr_id);
+          this.lookUntil = this.now().getTime() + LOOK_MS;
         }
         return { res, fresh: fresh.length, left: fresh.length - take.length };
       };
@@ -93,8 +107,10 @@ export class Ingestor {
 
   /** Turn queued NDRs into conversations (first message goes out inside the sending window). */
   async drain(limit = 10): Promise<number> {
-    const now = this.d.now?.() ?? new Date();
+    const now = this.now();
+    if (now.getTime() > this.lookUntil) return 0;
     const rows = await this.d.store.claimNdrs(limit, now, LEASE_MS);
+    if (rows.length) this.lookUntil = now.getTime() + LOOK_MS;
     let started = 0;
     for (const row of rows) {
       try {
