@@ -14,16 +14,17 @@ Edit tables by hand only where a section below says so.
 | Runs as | One Docker container ([Dockerfile](../Dockerfile)): API, workers and the built UI in one Node process |
 | Hosting | Render free web service, Ohio ([render.yaml](../render.yaml)); Neon Postgres, us-east-2 (same region) |
 | Health | `GET /api/health` → `{"ok":true}`; the image has a `HEALTHCHECK` on it; UptimeRobot pings it every 5 minutes |
-| Console | `/console` (password `CONSOLE_PASSWORD`), metrics at `/console/metrics` |
+| Console | `/console` (password `CONSOLE_PASSWORD`), metrics at `/console/metrics`, brand rules at `/console/brands` |
 | Logs | JSON lines (pino) on stdout; phone numbers, emails and other PII are redacted before they are written |
 | Settings | [.env.example](../.env.example), every variable with its default |
-| Background loops | Poll NDRs every 60 s · drain inbox every 5 s · reminders every 30 s · reconcile writes every 2 min |
+| Background loops | Poll NDRs every 60 s · drain inbox every 5 s · reminders and calls every 30 s · unanswered turns every 15 s · reconcile writes every 2 min |
 
 ## Deploy and roll back
 
 0. **First time only.** In Render, New → Blueprint → this repo. [render.yaml](../render.yaml) creates the
-   service (free, Ohio, Docker, health check on `/api/health`) and asks for the four secrets: `DATABASE_URL`
-   (Neon's pooled URL), `OPENAI_API_KEY`, `TMS_API_KEY`, `CONSOLE_PASSWORD`. `SESSION_SECRET` is generated.
+   service (free, Ohio, Docker, health check on `/api/health`) and asks for the secrets: `DATABASE_URL`
+   (Neon's pooled URL), `OPENAI_API_KEY`, `TMS_API_KEY`, `CONSOLE_PASSWORD`, and for voice calls `CARTESIA_API_KEY`
+   and `RUMIK_API_KEY`. `SESSION_SECRET` is generated.
 1. **Build.** Push to the main branch; once CI passes on the commit, Render builds the Dockerfile. To check locally:
    `docker build -t dobara . && docker run --env-file .env -p 8080:8080 dobara`.
 2. **Migrate.** Migrations run automatically at startup (`server/drizzle/`). A failed migration stops the boot;
@@ -37,7 +38,7 @@ Edit tables by hand only where a section below says so.
    change first.
 
 **Shutdown is graceful:** on SIGTERM the workers stop taking new work and in-flight turns finish. A turn cut off
-anyway is safe: its write is already recorded as `pending` and gets reconciled (see "Stuck writes").
+anyway is picked up again within a minute, with the same idempotency key (see "Restarts and crashes").
 
 **The Render free tier sleeps after 15 idle minutes.** UptimeRobot's ping keeps it awake. While it sleeps,
 nothing polls and no reminders go out; they catch up on wake, because reminders are stored with a due time.
@@ -66,7 +67,8 @@ key, or several instances are running (see "Scaling").
 ## Stuck writes
 
 A write is `pending` (recorded, outcome not known yet) or `unknown` (the TMS may or may not have applied it). The
-reconciler re-reads the shipment for these every 2 minutes and marks them `applied` when the TMS shows the change.
+reconciler re-reads the shipment for these every 2 minutes and marks them `applied` when the TMS shows the change. One
+that hasn't shown up after 6 hours is marked `rejected`, "never reached the TMS".
 
 ```sql
 -- writes not settled for 10+ minutes
@@ -101,7 +103,7 @@ the old result.
    change of mind after confirming, or a TMS problem (the shipment shows something other than what we sent)?
 5. **If we misread it,** copy the customer's messages into `server/eval/heldout.jsonl` as a new case with the right
    gold label. Run `npm run eval:llm -- --set=heldout` to confirm it fails, then fix the general cause rather than
-   that one phrasing, and run all three sets before shipping. The safety suite and the held-out sets are what
+   that one phrasing, and run every set before shipping. The safety suite and the held-out sets are what
    keep a fix from breaking something else.
 
 ## Someone asks to stop messages outside the chat
@@ -141,11 +143,51 @@ curl -X POST "$TMS_BASE_URL/v1/shipments/<awb>/opt-out" -H "Authorization: Beare
   run `npm run eval:llm -- --set=heldout-v2` against the current model and compare with
   `docs/eval-heldout-v2-llm.md`.
 
+## Voice calls
+
+- **Nobody is being called.** Check, in order: `CARTESIA_API_KEY` is set (no key, no calls); `VOICE_ENABLED` is 1; the
+  brand has calls on; it is between 10:00 and 21:00 IST; the day's 100 answered calls (`VOICE_CALLS_PER_DAY`) aren't
+  used up. The agent only calls after an unanswered reminder.
+- **Hindi or English sounds different.** Rumik is failing and Cartesia is speaking instead. Check the Rumik key and
+  balance.
+- **The agent mishears.** The transcript in the console shows what it heard. Nothing is booked without a read-back.
+- **Turn it off** for everyone with `VOICE_ENABLED=0` and a redeploy, or for one brand at `/console/brands`.
+
+```sql
+select status, end_reason, count(*) from calls where created_at > now() - interval '1 day' group by 1, 2;
+```
+
+## Change what the agent may do for a brand
+
+Use `/console/brands`. A change applies to the next message, in open conversations too, and records who made it. If a
+brand asks for something to stop at once (say, returns), switch that action off: customers who ask for it go to the
+desk, where a person can still do it.
+
+## Personal data
+
+- **What we hold:** name, phone, address and the transcript, in Postgres. Call audio is never stored.
+- **Who else sees it:** OpenAI reads chat messages with phones, emails, ids and the full name masked. On a call, the
+  audio goes to Cartesia and OpenAI unmasked, and the agent's words go to Rumik or Cartesia.
+- **How long:** nothing is deleted automatically yet. We suggest 90 days after a conversation closes, to be agreed
+  with legal under the DPDP Act. STOP records must be kept: they hold only a hash, and deleting one would start the
+  messages again.
+- **A customer asks to be erased.** Close the conversation in the console, then blank the text. Bookings keep their
+  AWB:
+  ```sql
+  begin;
+  update messages set text = '[erased]' where conversation_id = '<id>';
+  update conversations set customer_name = '[erased]', customer_phone = '' where id = '<id>';
+  commit;
+  ```
+  The original NDR in `ndr_inbox.payload`, the address in `tms_writes` and `conversations.state`, and the detail in `timeline_events` for that
+  AWB need the same treatment.
+
 ## Rotate secrets
 
 | Secret | Steps | Side effects |
 |---|---|---|
 | `OPENAI_API_KEY` | Set the new key, redeploy | None |
+| `CARTESIA_API_KEY`, `RUMIK_API_KEY` | Set the new key, redeploy | A call in progress drops; the chat carries on |
 | `DATABASE_URL` | Reset the Neon password, set the new URL, redeploy | A few seconds of failed requests during the switch |
 | `CONSOLE_PASSWORD` | Set, redeploy | Existing console sessions stay valid up to 12 h. To end them now, rotate `SESSION_SECRET` too |
 | `SESSION_SECRET` | Set a new random value (`openssl rand -hex 32`), redeploy | Logs everyone out of the console **and invalidates every customer chat link** (links last 7 days). Customers who open an old link see "link expired". Avoid while conversations are active, or re-send links from the console |
@@ -189,13 +231,15 @@ select ndr_id, awb, attempts, last_error from ndr_inbox where status = 'failed' 
 
 What survives a restart:
 - **Conversations and messages** are in Postgres.
+- **A turn cut off halfway** is run again after 45 seconds (`RECOVER_AFTER_SEC`), with the same idempotency key, so nothing
+  is booked twice. The timeline shows `turn_resumed`. After three tries it goes to the desk.
 - **Writes** recorded as `pending` are reconciled.
 - **Inbox claims** return after their 2-minute lease.
 - **Reminders** go out when due.
 - **Human takeover leases** stay until they expire.
 - **Model spend** is reloaded.
 
-What doesn't: the in-memory rate limiters. After a restart the TMS limiter starts empty, so the first minute can
+What doesn't: a voice call in progress drops (what was said is in the chat), and the in-memory rate limiters reset. After a restart the TMS limiter starts empty, so the first minute can
 draw a few 429s if the previous minute was busy; those are retried using `Retry-After`. Public chat and demo
 limits also start over.
 

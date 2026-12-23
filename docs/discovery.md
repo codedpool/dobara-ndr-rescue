@@ -34,9 +34,9 @@ The console shows all of these except re-attempt success and RTO rate, which nee
 
 ## Scope
 
-**In:** all five failure reasons (not reachable, address issue, later delivery, refused, cash not ready); English, Hindi (Devanagari), Hinglish and Tamil; a WhatsApp-style web chat; polling the TMS NDR feed; write-backs for re-attempt, address, prepaid switch, RTO and opt-out; one reminder, then hand-off to the desk; an ops console with live list, takeover, human write-backs and metrics; PII masking, no-promise checks and STOP.
+**In:** all five failure reasons (not reachable, address issue, later delivery, refused, cash not ready); English, Hindi (Devanagari), Hinglish and Tamil; a WhatsApp-style web chat; polling the TMS NDR feed; write-backs for re-attempt, address, prepaid switch, RTO and opt-out; one reminder, one voice call in the browser, then hand-off to the desk; per-brand tone, languages and allowed actions; an ops console with live list, takeover, human write-backs and metrics; PII masking, no-promise checks and STOP.
 
-**Not in this pilot:** real WhatsApp onboarding (business verification, template approval, the 24-hour window), taking payments (the TMS sends the link), courier routing, confirming delivery, outbound voice calls, per-brand configuration screens, and running more than one server instance.
+**Not in this pilot:** real WhatsApp onboarding (business verification, template approval, the 24-hour window), taking payments (the TMS sends the link), courier routing, confirming delivery, calls to real phone numbers (telephony provider, DLT registration), and running more than one server instance.
 
 ## Decisions we made where the brief was silent
 
@@ -48,9 +48,9 @@ The console shows all of these except re-attempt success and RTO rate, which nee
 | What does the model decide? | It only reads the message into a form (intent, date words, slot, address parts). Code checks dates, pincodes and rules; every reply is a reviewed template. |
 | When is something written? | Only after the customer confirms it back. Dates: today to 3 days ahead, never Sunday. |
 | Unknown language (31% of events) | Open in the city's usual language plus English, then follow the customer's first reply. |
-| Silence | One reminder after 2 hours (configurable), then the conversation goes to the desk. |
+| Silence | One reminder after 2 hours (configurable), then one call, then the desk. |
 | STOP scope | Real customers: the phone is suppressed for every shipment, and the TMS opt-out is called. Sandbox and grader conversations: per shipment, because every sandbox NDR shares one phone number. |
-| PII and the model | Phone, email, ids and the customer's full name are masked. The address the customer types is read by the model; the address on file never is. |
+| PII and the model | Phone, email, ids and the customer's full name are masked. The address the customer types is read by the model; the address on file never is. Call audio cannot be masked, so a brand can switch calls off; no recordings are kept. |
 
 ## Risks
 
@@ -60,7 +60,7 @@ The console shows all of these except re-attempt success and RTO rate, which nee
 | Double-booked re-attempt when a response is lost | Idempotency key per decision, read the shipment before writing, verify instead of resending after an ambiguous failure. |
 | TMS flakiness and the 30/min limit | Retries with backoff, a 26/min limiter with chat traffic ahead of polling, a 25-second budget per customer message. |
 | False promises | Templates only; every outgoing message, including the desk's, is checked for refund, discount and free-delivery wording. |
-| PII to the model or logs | Masking before every model call and scrubbing on every log line, both covered by tests. |
+| PII to the model or logs | Masking before every model call and scrubbing on every log line, both covered by tests. Retention (we suggest 90 days) to be agreed with legal under the DPDP Act. |
 | "I never ordered this" (sometimes a relative did) | Confirm once, then RTO without arguing, as the desk does today. |
 | Abuse | Polite close, flagged for the desk, nothing written. |
 | Language quality, especially Tamil and romanised text | Templates in all four languages; native-speaker review is still pending. |

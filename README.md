@@ -10,7 +10,8 @@ a new delivery slot, a corrected address with a pincode check, a switch to onlin
 customer refuses. The result is written back to the TMS exactly once, even when the TMS loses responses. An ops
 console shows every conversation live and lets a person take over.
 
-> **Status:** built and tested locally; not deployed yet. The live URL and demo link will go here.
+**Live:** https://dobara-ndr-rescue.onrender.com. Pick "customer" to play the person whose parcel didn't arrive, or
+"agent" for the ops desk.
 
 ## What it does, by milestone
 
@@ -18,11 +19,14 @@ console shows every conversation live and lets a person take over.
 |---|---|
 | **M1 Discovery** | [docs/discovery.md](docs/discovery.md): users, success metrics with targets, scope, decisions, risks, week-1 plan |
 | **M2 TMS integration** | Polls open NDRs into an idempotent inbox; 26 req/min per key with priority lanes so live chats go first; retries with backoff and `Retry-After`; typed responses |
-| **M3 Conversation agent** | Opener per failure reason in the customer's language; collects slot, address (house, landmark, serviceable pincode), prepaid or return; confirms back before acting; one reminder, then ops; polite close on refusal or abuse |
+| **M3 Conversation agent** | Opener per failure reason in the customer's language; collects slot, address (house, landmark, serviceable pincode), prepaid or return; confirms back before acting; one reminder, one voice call, then ops; polite close on refusal or abuse |
 | **M4 Write-back** | Every write: look at the shipment first, record intent, send with an idempotency key, settle a lost response by reading the shipment back, reconcile leftovers. Never writes over a return |
 | **M5 Ops console** | Live queue with filters, transcript, shipment timeline, TMS writes; take over and reply as support; human actions through the same rules; metrics with cost per rescued shipment |
 | **M6 Safety** | PII masked before the model and in logs; replies are templates and a final screen blocks money words; STOP is handled by rules before the model and stops every outbound path |
-| **Bonus** | Pincode serviceability check; replies in Tamil and Devanagari script; a public demo where you play the customer |
+| **Bonus: voice call** | A customer who stays silent after the reminder gets a call from the agent, in the browser, in their language. They can talk, type or decline. It runs the same dialogue, rules and ledger as the chat |
+| **Bonus: pincode check** | An address is only accepted once the TMS calls its pincode serviceable; the desk sees the same check as it types |
+| **Bonus: scripts** | Replies in Tamil and Devanagari script, following whichever script the customer writes in |
+| **Good to have** | Per-brand tone, languages, allowed actions and calls, with a live preview at `/console/brands`; an eval harness with confidence ranges and cost per rescue |
 
 How each part works and why: [docs/architecture.md](docs/architecture.md). Running it in production, from stuck
 writes to rotating keys: [docs/runbook.md](docs/runbook.md).
@@ -55,23 +59,34 @@ POST /api/eval/conversations/{id}/messages
 Conversations replayed through the real orchestrator against a fake TMS; the score is what reached the TMS and how
 the conversation ended.
 
-| Set | Conversations | With the model | Rules only |
-|---|---:|---:|---:|
-| Public samples | 300 | 100% | 73.0% |
-| Held-out v1, written from the brief alone | 186 | 100% (79.0% before fixes) | 60.8% |
-| Held-out v2, scored once on first sight | 132 | **97.7%** (100% after fixes) | 40.2% |
+| Set | Conversations | First sight | Now | Rules only |
+|---|---:|---:|---:|---:|
+| Public samples | 300 | | 100% | 73.0% |
+| Held-out v1 | 186 | 79.0% | 100% | 64.0% |
+| Held-out v2 | 132 | 97.7% | 100% | 65.2% |
+| Held-out v3 | 140 | 87.9% | 99.3% | 62.9% |
+| Held-out v4 | 100 | 92.0% | 98.0% | 50.0% |
+| Held-out v5 | 80 | **98.8%** | | 52.5% |
 
-- **The honest number is v2's first run.** Nobody on the build side saw those conversations before it was scored.
-  The held-out sets cover what the samples never vary: weekday names, clock times, typos, emojis, Tamil typed in
-  Latin letters, Sunday requests, changed minds, unserviceable pincodes and prompt injection.
+"Correct" means the right action, the right details (day, slot, house, landmark, pincode) and the required behaviour, such
+as one confirmation after STOP.
+
+- **The honest number is v5's first run: 98.8%, with a 95% interval of 93.3% to 99.8%.** Each held-out set was written
+  from the brief alone, without access to the agent's code, and scored once before anyone read it. After that its
+  failures were fixed at the cause, so the "Now" column is no longer blind. v5 has had no fixes.
+- **What the sets cover that the samples don't:** spoken day names, clock times, typos, Tamil in Latin letters, relatives
+  answering, changed minds, corrected addresses, unserviceable pincodes and prompt injection.
+- **Cost per rescued shipment is about ₹0.70** against the brief's ₹10: model spend plus ₹0.12 and GST per message. The
+  message rate is an assumption. A voice call adds about ₹0.50.
 - **No reply has ever mentioned a refund, discount or free delivery**, in any set or run.
 - **Live check** against the real TMS sandbox: 12 of 12 checks pass. It covers per-shipment STOP on the shared
   sandbox phone, a Hinglish re-attempt written to the TMS, and Tamil script replies.
-- **Model cost** is about $0.00015 per conversation (the 300 samples cost $0.046). The rules-only column is the
+- **Model cost** is about $0.00015 per conversation (the 300 samples cost $0.03 to $0.05). The rules-only column is the
   fallback the agent uses when the model is down or over budget.
 
 Reports: [docs/eval-llm.md](docs/eval-llm.md), [docs/eval-heldout-llm.md](docs/eval-heldout-llm.md),
-[docs/eval-heldout-v2-llm.md](docs/eval-heldout-v2-llm.md) and their `-rules` versions.
+[v5's first run](docs/eval-heldout-v5-llm-first-run.md) and the other `docs/eval-*` files. Each has a confusion matrix,
+95% intervals and the cost.
 
 ## Run it
 
@@ -85,8 +100,8 @@ npm run dev                 # API on :8080 (tsx watch)
 npm run dev:client          # UI on :5173, proxies /api to :8080
 ```
 
-The UI routes: `/` demo (be the customer), `/console` ops desk, `/console/metrics`, and `/c/<token>` customer chat
-links. Production is one process serving the built client:
+The UI routes: `/` landing page, `/try` demo (be the customer), `/console` ops desk, `/console/metrics`,
+`/console/brands`, and `/c/<token>` customer chat links. Production is one process serving the built client:
 
 ```bash
 npm run build && npm start  # http://localhost:8080
@@ -102,14 +117,15 @@ docker run --env-file .env -p 8080:8080 dobara
 ### Tests and evals
 
 ```bash
-npm test                                         # 241 tests, no network
+npm test                                         # 416 tests, no network
 npm run typecheck
-PG_TEST=1 DATABASE_URL=postgres://... npm test   # also runs the store tests on Postgres (250)
+PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
 
 cd server
 npm run eval                                     # samples, rules only, free
 npm run eval -- --set=heldout-v2                 # a held-out set
 npm run eval:llm -- --set=heldout                # with the model (about $0.04 per run)
+npm run eval:llm -- --repeat=3                   # every conversation three times, to see what is luck
 npm run eval:llm -- --only=CONV050 --dump=f.json # rerun cases, keep failing transcripts
 npm run live-check                               # real TMS sandbox through the hooks
 ```
@@ -126,29 +142,36 @@ Every setting, with its default, is in [.env.example](.env.example). The ones th
 | `EVAL_HOOKS=1` | Turns the grader hooks on |
 | `TRUST_PROXY=1` | Behind Render's proxy, so per-IP limits see real clients |
 | `LLM_BUDGET_USD` | Hard spend cap; past it the agent falls back to rules |
+| `CARTESIA_API_KEY`, `RUMIK_API_KEY` | Voice calls. Without the first there are no calls and silence goes from the reminder straight to ops |
 
 ## Layout
 
 ```
 server/
   src/agent/       dialogue state machine, understanding, dates, templates, safety, PII
-  src/tms/         TMS client, rate limiter, write ledger, read-back checks
-  src/workers/     NDR polling and inbox, reminders, reconciliation
+  src/tms/         TMS client, rate limiter, write ledger, read-back checks, pincode directory
+  src/voice/       calls: listening, speaking, turn taking, cost
+  src/workers/     NDR polling and inbox, reminders, calls, reconciliation, crash recovery
   src/routes/      grader hooks, ops console API, customer chat and demo
   src/store/       Postgres and in-memory stores behind one interface
   src/db/          Drizzle schema; migrations in server/drizzle/
   eval/            held-out conversation sets
   scripts/         eval runner, live sandbox check
   tests/           Vitest suites, fake TMS
-client/src/        React: console, metrics, chat, demo
+client/src/        React: landing page, demo, chat and call, console, metrics, brand rules
 docs/              discovery, architecture, runbook, TMS notes, eval reports
 ```
 
-## Not done yet
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: typecheck, the tests on
+a fresh Postgres, the build, and a Docker build with a health check. Render deploys a commit only once CI passes. It
+spends nothing on the model or the TMS.
 
-- Deployment. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: typecheck, the tests on a fresh Postgres, the build, and a Docker build with a health check. It spends nothing on the model or the TMS.
-- Per-brand rules: the hook and table exist, but nothing is configured, so every brand allows every action.
+## Known limits
+
 - One process only: the conversation lock and the rate limiters are in memory. That fits the brief's volume;
   [architecture.md](docs/architecture.md#choices-and-their-limits) says what changes for more instances.
+- Calls ring in the customer's browser, on the chat link. Ringing a real phone number needs a telephony provider;
+  [architecture.md](docs/architecture.md#voice-calls) says where it plugs in.
 - The TMS rejecting Sundays hasn't been seen in the sandbox yet. The agent enforces it either way.
-- The outbound voice call (bonus) is not built.
+- Hindi and Tamil templates have not been reviewed by a native speaker.
+- Nothing is deleted automatically; the [runbook](docs/runbook.md#personal-data) has the query and the retention we suggest.

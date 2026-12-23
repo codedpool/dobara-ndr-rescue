@@ -14,6 +14,8 @@ flowchart LR
     Hooks[Grader hooks<br/>/api/eval] --> Orch
     Chat[Customer chat<br/>/api/chat] --> Orch
     Console[Ops console API<br/>/api/console] --> Orch
+    Voice[Voice call<br/>/api/call] --> Orch
+    Brands[Brand rules] --> Dlg
     Orch[Orchestrator<br/>per-conversation lock] --> Und[Understand<br/>mask → model → form]
     Orch --> Dlg[Dialogue state machine<br/>templates only]
     Dlg --> Ledger[Write ledger<br/>idempotency + read-back]
@@ -23,8 +25,9 @@ flowchart LR
   Client <--> TMS
   Poll <--> Client
   Und <--> LLM[(OpenAI)]
+  Voice <--> Speech[(Rumik · Cartesia<br/>OpenAI transcribe)]
   Orch <--> DB[(Postgres / Neon)]
-  Events --> UI[React client:<br/>console, chat, demo]
+  Events --> UI[React client:<br/>console, chat, calls, demo]
 ```
 
 | Part | File | Job |
@@ -36,6 +39,9 @@ flowchart LR
 | Orchestrator | [server/src/agent/orchestrator.ts](../server/src/agent/orchestrator.ts) | One customer turn end to end; openers, reminders, takeover, human actions |
 | Understand | [server/src/agent/understand.ts](../server/src/agent/understand.ts) | PII masking, model call with a strict schema, rule fallback, spend cap |
 | Dialogue | [server/src/agent/dialogue.ts](../server/src/agent/dialogue.ts) | State machine: what to ask, what to confirm, when to write |
+| Brand rules | [server/src/agent/brand.ts](../server/src/agent/brand.ts) | Tone, languages, allowed actions and calls per brand; validated, cached, logged with who changed them |
+| Pincodes | [server/src/tms/pincodes.ts](../server/src/tms/pincodes.ts) | Serviceability answers from the TMS, cached per account, shared by the agent and the desk |
+| Voice | [server/src/voice/](../server/src/voice/) | One call: turn taking, listening, speaking, limits, cost |
 | Dates | [server/src/agent/dates.ts](../server/src/agent/dates.ts) | Day and slot parsing in four languages; window and Sunday rules |
 | Safety | [server/src/agent/safety.ts](../server/src/agent/safety.ts), [pii.ts](../server/src/agent/pii.ts) | STOP detection, money-promise check, masking and log redaction |
 | Store | [server/src/store/](../server/src/store/) | `Store` interface with Postgres (Drizzle) and in-memory versions that pass the same contract tests |
@@ -52,8 +58,15 @@ flowchart LR
    is the TMS preference if set; otherwise the city's usual language plus English (31% of the sample NDRs have
    no preference). Real customers are only messaged between 07:00 and 21:00 IST. Outside that window the opener
    is scheduled for the next morning. The grader's hooks and the demo skip the window.
-4. **Silence.** One reminder after 120 minutes, then the conversation goes to the ops desk as `no_reply`. Nothing
-   more is sent to the customer.
+4. **Silence.** One reminder after 120 minutes. If that goes unanswered too, one voice call between 10:00 and 21:00
+   IST. If nobody picks up, the conversation goes to the ops desk as `no_reply` and nothing more is sent. Without
+   voice keys, or for a brand with calls off, the reminder is followed by the desk. The grader's conversations are
+   never called.
+
+**How fast it can contact people.** Every new NDR costs one shipment read before the first message, because the TMS
+list doesn't say whether the customer has opted out. At 26 requests a minute the ceiling is about 780 customers in 30
+minutes, and the poller's default of 20 new NDRs a minute makes it 600, which leaves room for live chats. An
+`opted_out` field in the NDR list would remove that read; it is the first thing to ask the TMS team for.
 
 The grader's hook `POST /api/eval/conversations` skips steps 1–2. It reads the NDR with the key it is given and
 starts the conversation directly. A retried start for a conversation nobody has replied to yet returns the same
@@ -93,8 +106,8 @@ sequenceDiagram
 ### The model's job is narrow
 
 The model fills one form ([schema](../server/src/agent/understand.ts)): language, script, intent, the
-customer's own day words, slot, house line, landmark, pincode, confidence. It never writes a reply and never
-computes a date.
+customer's own day words, slot, house line, landmark, pincode, confidence. It never writes a reply, and a
+date it suggests is only a last resort (below).
 
 - **Masked first.** Phones, emails, Aadhaar, PAN, card numbers, UPI ids, OTPs and the customer's full name are
   replaced before the call. The address the TMS has on file is never put in a prompt; when we need to describe a
@@ -104,6 +117,9 @@ computes a date.
 - **Checked by rules.** Dates come from our own parser on an injectable IST clock. If the model marks some words as
   the day and the parser can't read them, we match them to a known day word with one typo allowed
   ("nalaikki" → "naalaikku"). That matching is never run on the whole message, where "mall" would become "malai".
+- **A last resort for days we have no rule for.** "The day before Christmas" can be said a hundred ways. When our parser
+  can't read words the customer did write, the model may point at one of the days on offer. It can't name any other day,
+  it is ignored whenever our parser can read the words, and the customer still confirms the date.
 - **Optional.** STOP and plain yes/no answers never reach the model. If the model times out, errors or the spend cap
   (`LLM_BUDGET_USD`) is reached, rules read the message instead. On a failed call we retry once on a larger model.
 
@@ -124,6 +140,10 @@ computes a date.
 - **Addresses need a house line, a landmark and a pincode that the TMS's pincode endpoint calls serviceable.** An
   unserviceable pincode gets one more try (fix the pincode or give another address), then ops. "Flat is 403 not
   304" after the read-back swaps just that number.
+- **Questions get answers.** "How much do I pay?" and "is this a scam?" are answered from the order, then our question is
+  asked again. They don't count as misunderstandings.
+- **Corrections change only what was corrected.** "1st floor nahi, ground floor", "flat 2D, not 2C" swap that part of the
+  address and read it all back.
 - **Three unclear messages in a row hand over to ops** rather than loop.
 
 ## Write-back
@@ -142,11 +162,27 @@ The brief's hardest requirement: the TMS sometimes loses the response to a write
    the client reads the shipment back and checks it against the intended state (`verify.ts`) before any retry.
    If it landed, we're done. Only if it didn't do we re-send, with the same key.
 5. **Reconcile.** Every 2 minutes, writes left `pending` or `unknown` (a crash, or a TMS that stayed down) are
-   checked against the shipment and settled.
+   checked against the shipment and settled. If the customer had been told a person would follow up and no person has
+   stepped in, they get the confirmation late instead. A write that never shows up is given up after 6 hours.
+
+### When the process dies mid-turn
+
+A customer's message is stored before it is acted on. Every 15 seconds the service looks for a message that has had
+no reply for 45 seconds and runs that turn again. The decision number hasn't moved, so the write gets the same
+idempotency key, and the look-first step sees a change that already landed. After three tries the conversation goes
+to the desk.
+
+[crash.test.ts](../server/tests/crash.test.ts) starts the real server on Postgres and kills it with SIGKILL in the
+middle of a write, once after the TMS applied it and once before. Both times the shipment ends up booked once and the
+customer gets one confirmation.
 
 The customer is only told "done" after step 3 or 4 succeeds. A definite rejection (4xx) or an ambiguous failure
 past the deadline hands the conversation to ops with the reason, and the customer is told a person will follow
 up.
+
+A new booking on a shipment that already had one from this conversation is allowed, because customers change their
+minds. It is written with a new key and logged on the timeline as a moved booking, so a move never looks like a
+double booking.
 
 ### Talking to a flaky, rate-limited TMS
 
@@ -164,11 +200,45 @@ up.
 | Never promise refunds or discounts | Replies are templates; a final screen blocks any outbound text with money words and hands to ops | No: it writes no text |
 | No phone numbers or addresses in third-party AI logs | Masking before the model; the stored address is never in a prompt; log redaction (pino redact + text scrub) | Tested end to end in `safety.conversations.test.ts` |
 | Close politely on abuse | `abuse` intent closes with a template; a model that labels abuse as STOP is overruled unless STOP words are present | — |
-| Re-attempt only today+3, no Sundays | Our own date logic, again at write time for human actions | No: dates are computed, not generated |
+| Re-attempt only today+3, no Sundays | Our own date logic, again at write time for human actions | No: it can only point at a day already on offer, and the customer confirms it |
 
 STOP is phone-wide for real customers. Conversations from the grader's hooks and the demo honour STOP per
 shipment, because every sandbox NDR has the same phone number. A phone-wide block there would silence unrelated
 test customers. Inside a conversation, STOP is always final.
+
+## Voice calls
+
+The call is a second way into the same orchestrator, not a second agent. What the caller says is transcribed and handled
+by `handleMessage`, so the state machine, brand rules, STOP and the write ledger all apply. The transcript lands in
+the chat.
+
+- **Ringing.** The customer's chat page rings for 45 seconds. They can answer, decline, or type during the call. The
+  agent calls after silence, and the desk can ask for a call.
+- **Turn taking.** The browser decides when the caller has stopped speaking and streams 16 kHz audio over a WebSocket.
+  Talking over the agent stops it.
+- **Listening.** Two transcribers run side by side, Cartesia (fast) and OpenAI (better at Hindi and Tamil). A plain yes
+  or no in the current question is taken from the fast one.
+- **Speaking.** Rumik for Hindi, Hinglish and English; Cartesia for Tamil and as the fallback. It speaks the reviewed
+  templates, reworded for the ear: dates and pincodes spelled out, links and STOP lines left out.
+- **Limits.** 4 minutes a call, 100 answered calls a day. A 25-second test call cost ₹0.48, and the cost counts towards
+  cost per rescue.
+- **Privacy.** We keep no recordings, only the transcript. The audio itself goes to Cartesia and OpenAI, and the text
+  the agent speaks goes to Rumik or Cartesia. **Neither can be masked the way chat text is**, so an address spoken
+  aloud reaches the speech provider. A brand that can't accept that turns calls off in its rules.
+- **Real phone numbers.** A telephony provider with media streams (Exotel, Plivo, Twilio) would connect to the same
+  call session in place of the browser. The dialogue wouldn't change. Not built: it needs a business number and DLT
+  registration.
+
+## Brand rules
+
+Each brand sets a tone (standard, warm, formal), the languages it replies in, whether the agent may fix addresses,
+offer prepaid or send a parcel back, and whether it may call. The page at `/console/brands` previews the opener as it
+changes.
+
+- **They bind the agent, not the desk.** A person can still do anything the TMS allows.
+- **A switched-off option is never mentioned.** If the customer asks for it anyway, the conversation goes to the desk.
+- **Re-attempt can't be switched off;** it is what the agent is for.
+- **A brand without rules** gets every action, language and the standard tone. The evals run that way.
 
 ## Ops console and human takeover
 
@@ -200,7 +270,8 @@ Postgres via Drizzle; migrations run at startup. All tables are in [schema.ts](.
 | `tms_writes` | The ledger: idempotency key, payload, status (`pending`, `applied`, `rejected`, `unknown`), attempts, response |
 | `suppressions` | STOPs, by phone hash (and AWB for test sources) |
 | `llm_calls` | Model, tokens, cost and latency per call; seeds the spend cap on restart |
-| `brands` | Per-brand settings (table exists; not wired yet, see below) |
+| `calls` | Every voice call: who asked for it, how it ended, length, turns, cost |
+| `brands` | Each brand's rules, and who changed them last |
 
 TMS keys are stored per conversation so a grader's key is used for that grader's writes. Logs and suppressions
 only ever use the key's hash.
@@ -211,7 +282,9 @@ only ever use the key's hash.
 |---|---|
 | Write succeeds, response lost | Read-back finds it applied; customer told "done"; no second write |
 | TMS returns 5xx or 429 for a while | Retries inside the turn budget; then hand to ops with the reason; reconcile settles later |
-| Process crashes after recording intent, before the call | The `pending` row is reconciled against the shipment; the inbox lease returns unprocessed NDRs |
+| Process killed mid-write, before or after the TMS applied it | The turn is run again with the same key; booked once, one confirmation |
+| Process killed while starting a conversation | The inbox lease expires and the NDR is picked up again |
+| Speech provider fails during a call | The other voice takes over; without either, the words show on screen and the caller can type |
 | Model slow, down or over budget | Rules read the message; turn still finishes in budget |
 | Model fooled by prompt injection | It can only fill fields; ungrounded fields are dropped; replies are templates |
 | Customer replies after STOP | Stored, never answered |
@@ -235,19 +308,21 @@ only ever use the key's hash.
 - **Web chat instead of WhatsApp.** The brief asks for a WhatsApp-style web chat. The send window, single reminder
   and STOP handling follow WhatsApp Business rules, so a real channel would plug in at the orchestrator's message
   boundary.
-- **Per-brand rules.** The orchestrator accepts an `allowedFor(brand)` hook and the `brands` table exists, but
-  nothing configures them yet. Every brand gets every action.
 - **Sunday rejection by the TMS** hasn't been observed in the sandbox yet: the window has had no Sunday so far. We
   enforce it ourselves either way.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 241): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 416): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
+- **Load test** ([load.test.ts](../server/tests/load.test.ts)): 2,000 NDRs through a TMS that fails and loses
+  responses. In the last run, 3,146 requests met 477 injected faults; all 300 customers who replied were booked, none
+  twice.
+- **Kill test** ([crash.test.ts](../server/tests/crash.test.ts)): described above.
 - **Conversation evals** ([server/scripts/eval.ts](../server/scripts/eval.ts)) replay scripted conversations
-  through the real orchestrator and score what reached the TMS. Three sets: the 300 public samples, and two
-  held-out sets written from the brief alone by authors who never saw the agent code.
-  Results are in `docs/eval-*.md`.
+  through the real orchestrator and score what reached the TMS: the 300 public samples, and held-out sets written
+  from the brief alone, without sight of the agent code. Reports carry a confusion matrix, 95% intervals and
+  cost per rescue, and are in `docs/eval-*.md`.
 - **Live check** ([server/scripts/live-check.ts](../server/scripts/live-check.ts)) creates fresh NDRs in the real
   sandbox and talks to them through the grader's hooks.

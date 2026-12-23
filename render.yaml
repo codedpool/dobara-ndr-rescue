@@ -33,4 +33,4 @@ services:
         value: "1"
       # the cap counts only spend recorded in this database; money spent before deploy is not in it
       - key: LLM_BUDGET_USD
-        value: "2.5"
+        value: "1.8"
