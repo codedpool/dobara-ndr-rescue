@@ -334,6 +334,62 @@ export const T = {
     hi: (p) => `क्या आप ऑनलाइन भुगतान करना चाहेंगे, या दिन (${p.dates}) और समय चुनकर नकद देना चाहेंगे?`,
     ta: (p) => `ஆன்லைனில் செலுத்த விரும்புகிறீர்களா, அல்லது நாள் (${p.dates}) மற்றும் நேரம் தேர்ந்தெடுத்து பணமாகச் செலுத்த விரும்புகிறீர்களா?`,
   },
+
+  // ---- on a phone call -----------------------------------------------------
+  call_open: {
+    en: (p) => `Hello ${p.name}. I'm an automated assistant calling from ${p.brand} delivery support. We couldn't deliver your order. ${p.reprompt}`,
+    hinglish: (p) => `Namaste ${p.name}. Main ek automated assistant hoon, ${p.brand} delivery support se. Aapka order deliver nahi ho paya. ${p.reprompt}`,
+    hi: (p) => `नमस्ते ${p.name}। मैं एक ऑटोमेटेड असिस्टेंट हूँ, ${p.brand} डिलीवरी सपोर्ट से। आपका ऑर्डर डिलीवर नहीं हो पाया। ${p.reprompt}`,
+    ta: (p) => `வணக்கம் ${p.name}. நான் ${p.brand} டெலிவரி சப்போர்ட்டின் தானியங்கி உதவியாளர். உங்கள் ஆர்டரை டெலிவரி செய்ய முடியவில்லை. ${p.reprompt}`,
+  },
+  call_again: {
+    en: (p) => `Sure, let's speak in English. ${p.reprompt}`,
+    hinglish: (p) => `Theek hai, Hindi mein baat karte hain. ${p.reprompt}`,
+    hi: (p) => `ठीक है, हिंदी में बात करते हैं। ${p.reprompt}`,
+    ta: (p) => `சரி, தமிழில் பேசலாம். ${p.reprompt}`,
+  },
+  call_wait: {
+    en: () => `One moment, please.`,
+    hinglish: () => `Ek second dijiye.`,
+    hi: () => `एक सेकंड दीजिए।`,
+    ta: () => `ஒரு நிமிடம் இருங்கள்.`,
+  },
+  call_repeat: {
+    en: () => `Sorry, I couldn't hear that clearly. Could you say it again?`,
+    hinglish: () => `Maaf kijiye, awaaz saaf nahi aayi. Kripya dobara boliye.`,
+    hi: () => `क्षमा करें, आवाज़ साफ़ नहीं आई। कृपया दोबारा बोलिए।`,
+    ta: () => `மன்னிக்கவும், சரியாகக் கேட்கவில்லை. மீண்டும் சொல்லுங்கள்.`,
+  },
+  call_still_there: {
+    en: (p) => `Are you still there? ${p.reprompt}`,
+    hinglish: (p) => `Kya aap line par hain? ${p.reprompt}`,
+    hi: (p) => `क्या आप लाइन पर हैं? ${p.reprompt}`,
+    ta: (p) => `லைனில் இருக்கிறீர்களா? ${p.reprompt}`,
+  },
+  call_no_input: {
+    en: () => `I can't hear you, so I'll end the call here. You can reply in the chat at any time.`,
+    hinglish: () => `Aapki awaaz nahi aa rahi, isliye call yahin khatam karte hain. Aap chat mein kabhi bhi jawab de sakte hain.`,
+    hi: () => `आपकी आवाज़ नहीं आ रही, इसलिए कॉल यहीं समाप्त करते हैं। आप चैट में कभी भी जवाब दे सकते हैं।`,
+    ta: () => `உங்கள் குரல் கேட்கவில்லை, அதனால் அழைப்பை முடிக்கிறேன். சாட்டில் எப்போது வேண்டுமானாலும் பதில் சொல்லலாம்.`,
+  },
+  call_time: {
+    en: () => `We've run out of time on this call. Let's carry on in the chat.`,
+    hinglish: () => `Is call ka samay poora ho gaya hai. Aage ki baat chat mein karte hain.`,
+    hi: () => `इस कॉल का समय पूरा हो गया है। आगे की बात चैट में करते हैं।`,
+    ta: () => `இந்த அழைப்பின் நேரம் முடிந்துவிட்டது. சாட்டில் தொடரலாம்.`,
+  },
+  call_human: {
+    en: () => `Someone from our support team is looking after this now and will reply in your chat.`,
+    hinglish: () => `Hamari support team ab ise dekh rahi hai aur aapko chat mein jawab degi.`,
+    hi: () => `हमारी सपोर्ट टीम अब इसे देख रही है और आपको चैट में जवाब देगी।`,
+    ta: () => `எங்கள் சப்போர்ட் குழு இதைப் பார்த்துக்கொள்கிறது, சாட்டில் பதில் தருவார்கள்.`,
+  },
+  call_trouble: {
+    en: () => `Sorry, there is a problem on the line. Let's carry on in the chat.`,
+    hinglish: () => `Maaf kijiye, line mein kuch dikkat hai. Aage ki baat chat mein karte hain.`,
+    hi: () => `क्षमा करें, लाइन में कुछ दिक्कत है। आगे की बात चैट में करते हैं।`,
+    ta: () => `மன்னிக்கவும், லைனில் பிரச்சனை உள்ளது. சாட்டில் தொடரலாம்.`,
+  },
 } satisfies Record<string, Tpl>;
 
 export type TplKey = keyof typeof T;

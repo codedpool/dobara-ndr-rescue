@@ -134,6 +134,24 @@ function contract(name: string, make: () => Store) {
       expect(Number(row?.llmUsd)).toBeCloseTo(0.0005, 7);
     });
 
+    it("records calls newest first, and prices their lines as speech, not messages", async () => {
+      const c = await s.createConversation(sample({ brand: `V${tag}` }));
+      const at = (min: number) => new Date(Date.UTC(2026, 11, 22, 5, min));
+      const a = await s.createCall({ conversationId: c.id, awb: c.awb, trigger: "auto", requestedBy: null, ringingUntil: at(1), createdAt: at(0) });
+      expect(a).toMatchObject({ status: "ringing", answeredAt: null, turns: 0, costInr: 0 });
+      await s.updateCall(a.id, { status: "missed", endedAt: at(1), endReason: "no_answer" });
+      const b = await s.createCall({ conversationId: c.id, awb: c.awb, trigger: "ops", requestedBy: "Asha", ringingUntil: at(6), createdAt: at(5) });
+      await s.updateCall(b.id, { status: "completed", answeredAt: at(5), endedAt: at(7), endReason: "finished", turns: 3, ttsChars: 420, sttSeconds: 11, costInr: 0.5203 });
+      expect((await s.listCalls(c.id)).map((k) => [k.id, k.status])).toEqual([[b.id, "completed"], [a.id, "missed"]]);
+      expect(await s.getCall(b.id)).toMatchObject({ requestedBy: "Asha", costInr: 0.5203, ttsChars: 420, sttSeconds: 11 });
+      expect(await s.getCall(randomUUID())).toBeNull();
+      await s.addMessage({ conversationId: c.id, role: "agent", text: "written" });
+      await s.addMessage({ conversationId: c.id, role: "agent", text: "spoken", meta: { channel: "voice" } });
+      const row = (await s.statsRows({ source: "eval" })).find((r) => r.id === c.id)!;
+      expect(row).toMatchObject({ sent: 1, calls: 2, callsAnswered: 1 });
+      expect(row.voiceInr).toBeCloseTo(0.5203, 4);
+    });
+
     it("keeps an NDR inbox: dedupes, claims without overlap, reclaims dead claims, gives up after repeated failures", async (ctx) => {
       if (Object.keys(await s.inboxCounts()).length > 0 && name === "postgres") return ctx.skip(); // claims are global: only run on an empty inbox
       const ids = Array.from({ length: 6 }, (_, i) => `${tag}-N${i}`);
@@ -193,6 +211,7 @@ if (process.env.PG_TEST === "1") {
     const ids = convs.map((c) => c.id);
     await db.delete(schema.llmCalls).where(like(schema.llmCalls.purpose, "test"));
     if (ids.length) {
+      await db.delete(schema.calls).where(inArray(schema.calls.conversationId, ids));
       await db.delete(schema.messages).where(inArray(schema.messages.conversationId, ids));
       await db.delete(schema.timelineEvents).where(like(schema.timelineEvents.awb, `${tag}-%`));
       await db.delete(schema.tmsWrites).where(like(schema.tmsWrites.awb, `${tag}-%`));

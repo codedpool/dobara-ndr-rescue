@@ -7,6 +7,7 @@ import type { Orchestrator } from "./agent/orchestrator.js";
 import { config } from "./config.js";
 import { logger } from "./lib/logger.js";
 import { registerChatRoutes, type ChatDeps } from "./routes/chat.js";
+import { registerCallRoutes, type CallDeps } from "./routes/call.js";
 import { registerConsoleRoutes, type ConsoleDeps } from "./routes/console.js";
 import { registerEvalRoutes } from "./routes/eval.js";
 import type { Store } from "./store/types.js";
@@ -19,6 +20,7 @@ export interface AppContext {
   evalHooks?: boolean;
   console?: Omit<ConsoleDeps, "orch" | "store">;
   chat?: Omit<ChatDeps, "orch" | "store" | "tmsFor">;
+  voice?: Omit<CallDeps, "orch" | "store">;
   trustProxy?: boolean;
 }
 
@@ -40,8 +42,9 @@ export async function buildApp(ctx?: AppContext) {
   app.get("/api/health", async () => ({ ok: true }));
 
   if (ctx && (ctx.evalHooks ?? config.EVAL_HOOKS)) registerEvalRoutes(app, ctx);
-  if (ctx?.console) await registerConsoleRoutes(app, { ...ctx.console, orch: ctx.orch, store: ctx.store });
-  if (ctx?.chat) registerChatRoutes(app, { ...ctx.chat, orch: ctx.orch, store: ctx.store, tmsFor: ctx.tmsFor });
+  if (ctx?.voice) await registerCallRoutes(app, { ...ctx.voice, orch: ctx.orch, store: ctx.store });
+  if (ctx?.console) await registerConsoleRoutes(app, { voice: !!ctx.voice, ...ctx.console, orch: ctx.orch, store: ctx.store });
+  if (ctx?.chat) registerChatRoutes(app, { voice: !!ctx.voice, ...ctx.chat, orch: ctx.orch, store: ctx.store, tmsFor: ctx.tmsFor });
 
   // serve the built client in production
   const here = path.dirname(fileURLToPath(import.meta.url));

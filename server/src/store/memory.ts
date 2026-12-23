@@ -3,6 +3,7 @@ import {
   ARCHIVED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
   type InboxRecord,
+  type CallRecord, type NewCall,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
 } from "./types.js";
 
@@ -125,9 +126,32 @@ export class MemoryStore implements Store {
       .map((c) => ({
         id: c.id, brand: c.brand, reasonCode: c.reasonCode, language: c.language, status: c.status, outcome: c.outcome, needsHuman: c.needsHuman,
         source: c.source, startedAt: c.startedAt, firstContactAt: c.firstContactAt, resolvedAt: c.resolvedAt,
-        sent: this.msgs.filter((m) => m.conversationId === c.id && (m.role === "agent" || m.role === "human")).length,
+        sent: this.msgs.filter((m) => m.conversationId === c.id && (m.role === "agent" || m.role === "human") && m.meta.channel !== "voice").length,
         llmUsd: this.llm.filter((l) => l.conversationId === c.id).reduce((a, l) => a + l.costUsd, 0),
+        calls: this.calls.filter((k) => k.conversationId === c.id).length,
+        callsAnswered: this.calls.filter((k) => k.conversationId === c.id && k.answeredAt).length,
+        voiceInr: this.calls.filter((k) => k.conversationId === c.id).reduce((a, k) => a + k.costInr, 0),
       }));
+  }
+
+  calls: CallRecord[] = [];
+  async createCall(c: NewCall) {
+    const rec: CallRecord = { id: randomUUID(), status: "ringing", answeredAt: null, endedAt: null, endReason: null, turns: 0, ttsChars: 0, sttSeconds: 0, costInr: 0, ...c };
+    this.calls.push(rec);
+    return { ...rec };
+  }
+  async updateCall(id: string, patch: Partial<Omit<CallRecord, "id" | "conversationId">>) {
+    const c = this.calls.find((x) => x.id === id);
+    if (!c) throw new Error(`no call ${id}`);
+    Object.assign(c, patch);
+    return { ...c };
+  }
+  async getCall(id: string) {
+    const c = this.calls.find((x) => x.id === id);
+    return c ? { ...c } : null;
+  }
+  async listCalls(conversationId: string) {
+    return this.calls.filter((c) => c.conversationId === conversationId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map((c) => ({ ...c }));
   }
 
   async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {

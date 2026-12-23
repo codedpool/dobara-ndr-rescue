@@ -137,6 +137,29 @@ export const suppressions = pgTable(
   (t) => [primaryKey({ columns: [t.phoneHash, t.awb] })],
 );
 
+/** Voice calls: placed by the agent when a customer goes quiet, by ops, or asked for by the customer. */
+export const calls = pgTable(
+  "calls",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id").notNull(),
+    awb: text("awb").notNull(),
+    trigger: text("trigger").notNull(), // auto | ops | customer
+    requestedBy: text("requested_by"),
+    status: text("status").notNull().default("ringing"), // ringing | in_progress | completed | missed | declined | failed
+    ringingUntil: ts("ringing_until").notNull(),
+    answeredAt: ts("answered_at"),
+    endedAt: ts("ended_at"),
+    endReason: text("end_reason"),
+    turns: integer("turns").notNull().default(0),
+    ttsChars: integer("tts_chars").notNull().default(0),
+    sttSeconds: integer("stt_seconds").notNull().default(0),
+    costInr: numeric("cost_inr", { precision: 10, scale: 4 }).notNull().default("0"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("calls_conv_idx").on(t.conversationId, t.createdAt)],
+);
+
 export const llmCalls = pgTable(
   "llm_calls",
   {

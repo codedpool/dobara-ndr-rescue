@@ -40,6 +40,16 @@ const schema = z.object({
   USD_INR: z.coerce.number().default(85),
   MSG_COST_INR: z.coerce.number().default(0.12), // per outbound message, before GST
   GST_RATE: z.coerce.number().default(0.18),
+  // voice calls in the browser. Speaking needs Rumik and/or Cartesia; listening needs Cartesia. No keys, no calls.
+  VOICE_ENABLED: flag(true),
+  RUMIK_API_KEY: z.string().optional(),
+  CARTESIA_API_KEY: z.string().optional(),
+  VOICE_RING_SEC: z.coerce.number().default(45),
+  VOICE_MAX_CALL_SEC: z.coerce.number().default(240),
+  VOICE_CALLS_PER_DAY: z.coerce.number().default(100),
+  // the agent only places calls by itself inside these hours (IST)
+  CALL_WINDOW_START: z.string().default("10:00"),
+  CALL_WINDOW_END: z.string().default("21:00"),
   // public demo: visitors can create a sandbox NDR and chat with the agent as the customer
   DEMO_ENABLED: flag(true),
   // read the visitor's IP from X-Forwarded-For (set when running behind Render's proxy)

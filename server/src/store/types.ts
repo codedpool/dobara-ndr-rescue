@@ -94,6 +94,28 @@ export interface LlmCallRecord {
   createdAt?: Date;
 }
 
+export type CallStatus = "ringing" | "in_progress" | "completed" | "missed" | "declined" | "failed";
+export type CallTrigger = "auto" | "ops" | "customer";
+
+export interface CallRecord {
+  id: string;
+  conversationId: string;
+  awb: string;
+  trigger: CallTrigger;
+  requestedBy: string | null;
+  status: CallStatus;
+  ringingUntil: Date;
+  answeredAt: Date | null;
+  endedAt: Date | null;
+  endReason: string | null;
+  turns: number;
+  ttsChars: number;
+  sttSeconds: number;
+  costInr: number;
+  createdAt: Date;
+}
+export type NewCall = Pick<CallRecord, "conversationId" | "awb" | "trigger" | "requestedBy" | "ringingUntil" | "createdAt">;
+
 /**
  * Outcome of conversations closed in bulk because nobody could ever answer them (the sandbox's own backlog).
  * They stay in the database and in search, but the default list and the headline numbers leave them out.
@@ -144,9 +166,12 @@ export interface StatsRow {
   startedAt: Date;
   firstContactAt: Date | null;
   resolvedAt: Date | null;
-  /** Messages we sent (bot and human). Channel cost is per message. */
+  /** Messages we sent (bot and human). Channel cost is per message; lines spoken on a call are not messages. */
   sent: number;
   llmUsd: number;
+  calls: number;
+  callsAnswered: number;
+  voiceInr: number;
 }
 
 export interface Store {
@@ -174,6 +199,12 @@ export interface Store {
   /** The newest message of each conversation, for list previews. */
   lastMessages(conversationIds: string[]): Promise<Map<string, MessageRecord>>;
   statsRows(f?: { source?: string }): Promise<StatsRow[]>;
+
+  createCall(c: NewCall): Promise<CallRecord>;
+  updateCall(id: string, patch: Partial<Omit<CallRecord, "id" | "conversationId">>): Promise<CallRecord>;
+  getCall(id: string): Promise<CallRecord | null>;
+  /** Newest first. */
+  listCalls(conversationId: string): Promise<CallRecord[]>;
 
   addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }): Promise<void>;
   listTimeline(awb: string): Promise<TimelineRecord[]>;

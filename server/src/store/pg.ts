@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, ilike, inArray, isNotNull, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/index.js";
-import { conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
+import { calls, conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
 import {
   ARCHIVED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
-  type InboxRecord, type InboxStatus, type StatsRow,
+  type InboxRecord, type InboxStatus, type StatsRow, type CallRecord, type NewCall,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
 } from "./types.js";
 
@@ -13,6 +13,7 @@ type WriteRow = typeof tmsWrites.$inferSelect;
 
 const toConv = (r: ConvRow): ConversationRecord => r as unknown as ConversationRecord;
 const toWrite = (r: WriteRow): WriteRecord => r as unknown as WriteRecord;
+const toCall = (r: typeof calls.$inferSelect): CallRecord => ({ ...r, costInr: Number(r.costInr) }) as CallRecord;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /** Postgres-backed store (Neon). Same contract as MemoryStore. */
@@ -173,12 +174,39 @@ export class PgStore implements Store {
         startedAt: conversations.startedAt, firstContactAt: conversations.firstContactAt, resolvedAt: conversations.resolvedAt,
         // the outer id is written out in full: drizzle renders ${conversations.id} as a bare "id", which inside these
         // subqueries resolves to the inner table's own bigint id and fails (uuid = bigint)
-        sent: sql<number>`(select count(*)::int from ${messages} m where m.conversation_id = "conversations"."id" and m.role in ('agent', 'human'))`,
+        sent: sql<number>`(select count(*)::int from ${messages} m where m.conversation_id = "conversations"."id" and m.role in ('agent', 'human') and m.meta->>'channel' is distinct from 'voice')`,
         llmUsd: sql<string>`(select coalesce(sum(l.cost_usd), 0)::text from ${llmCalls} l where l.conversation_id = "conversations"."id")`,
+        calls: sql<number>`(select count(*)::int from ${calls} k where k.conversation_id = "conversations"."id")`,
+        callsAnswered: sql<number>`(select count(k.answered_at)::int from ${calls} k where k.conversation_id = "conversations"."id")`,
+        voiceInr: sql<string>`(select coalesce(sum(k.cost_inr), 0)::text from ${calls} k where k.conversation_id = "conversations"."id")`,
       })
       .from(conversations)
       .where(f.source ? eq(conversations.source, f.source) : undefined);
-    return rows.map((r) => ({ ...r, llmUsd: Number(r.llmUsd) })) as StatsRow[];
+    return rows.map((r) => ({ ...r, llmUsd: Number(r.llmUsd), voiceInr: Number(r.voiceInr) })) as StatsRow[];
+  }
+
+  // ---- voice calls ---------------------------------------------------------------
+
+  async createCall(c: NewCall) {
+    const [row] = await this.db.insert(calls).values(c).returning();
+    return toCall(row!);
+  }
+
+  async updateCall(id: string, patch: Partial<Omit<CallRecord, "id" | "conversationId">>) {
+    const { costInr, ...rest } = patch;
+    const [row] = await this.db.update(calls).set({ ...rest, ...(costInr === undefined ? {} : { costInr: costInr.toFixed(4) }) }).where(eq(calls.id, id)).returning();
+    if (!row) throw new Error(`no call ${id}`);
+    return toCall(row);
+  }
+
+  async getCall(id: string) {
+    const [row] = await this.db.select().from(calls).where(eq(calls.id, id)).limit(1);
+    return row ? toCall(row) : null;
+  }
+
+  async listCalls(conversationId: string) {
+    const rows = await this.db.select().from(calls).where(eq(calls.conversationId, conversationId)).orderBy(desc(calls.createdAt));
+    return rows.map(toCall);
   }
 
   async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {

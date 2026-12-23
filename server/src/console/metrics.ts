@@ -31,7 +31,8 @@ export interface Metrics {
   /** Minutes from first contact to resolution. */
   resolveMinutesMedian: number | null;
   resolveMinutesP90: number | null;
-  cost: { llmInr: number; channelInr: number; totalInr: number; perRescuedInr: number | null; messagesSent: number; model: CostModel };
+  calls: { placed: number; answered: number; /** Rescued conversations in which the customer picked up. */ rescued: number };
+  cost: { llmInr: number; channelInr: number; voiceInr: number; totalInr: number; perRescuedInr: number | null; messagesSent: number; model: CostModel };
   byLanguage: Breakdown[];
   byReason: Breakdown[];
   byBrand: Breakdown[];
@@ -75,7 +76,8 @@ export function computeMetrics(all: StatsRow[], cost: CostModel): Metrics {
   const llmInr = rows.reduce((a, r) => a + r.llmUsd, 0) * cost.usdInr;
   const messagesSent = rows.reduce((a, r) => a + r.sent, 0);
   const channelInr = messagesSent * cost.msgCostInr * (1 + cost.gstRate);
-  const totalInr = llmInr + channelInr;
+  const voiceInr = rows.reduce((a, r) => a + r.voiceInr, 0);
+  const totalInr = llmInr + channelInr + voiceInr;
   const outcomes = new Map<string, number>();
   for (const r of rows) outcomes.set(r.outcome ?? "open", (outcomes.get(r.outcome ?? "open") ?? 0) + 1);
 
@@ -94,9 +96,15 @@ export function computeMetrics(all: StatsRow[], cost: CostModel): Metrics {
     needsHuman: rows.filter((r) => r.needsHuman).length,
     resolveMinutesMedian: round(quantile(durations, 0.5)),
     resolveMinutesP90: round(quantile(durations, 0.9)),
+    calls: {
+      placed: rows.reduce((a, r) => a + r.calls, 0),
+      answered: rows.reduce((a, r) => a + r.callsAnswered, 0),
+      rescued: rows.filter((r) => r.callsAnswered > 0 && isRescued(r.outcome)).length,
+    },
     cost: {
       llmInr: round(llmInr, 2)!,
       channelInr: round(channelInr, 2)!,
+      voiceInr: round(voiceInr, 2)!,
       totalInr: round(totalInr, 2)!,
       perRescuedInr: rescued ? round(totalInr / rescued, 2) : null,
       messagesSent,

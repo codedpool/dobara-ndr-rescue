@@ -491,4 +491,10 @@ export function reminderText(s: DialogueState, now: Date): string {
   return render("reminder", lang, params(s, lang, now, { reprompt: reprompt(s, lang, now) }));
 }
 
+/** What the agent says at the start of a call, or when the line goes quiet: always ends with the question we are on. */
+export function callPrompt(key: "call_open" | "call_again" | "call_still_there", s: DialogueState, now: Date): string {
+  const lang: Lang = s.lang ?? "en";
+  return render(key, lang, params(s, lang, now, { reprompt: reprompt(s, lang, now) }));
+}
+
 export { classify, istNow };

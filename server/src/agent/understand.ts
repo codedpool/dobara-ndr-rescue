@@ -62,6 +62,10 @@ export const llmSpend = () => spent;
 export const seedLlmSpend = (usd: number) => {
   spent = Math.max(0, usd);
 };
+/** Money spent on OpenAI outside understand(), e.g. transcription: same key, same cap. */
+export const addLlmSpend = (usd: number) => {
+  spent += usd;
+};
 export const overBudget = () => spent >= config.LLM_BUDGET_USD;
 
 let client: OpenAI | null = null;
@@ -103,11 +107,11 @@ const YES = /^(yes|yeah|yep|yup|y|ok|okay|ok\s*done|correct|right|sure|confirm(e
 const NO = /^(no|nope|nah|n|not (correct|right)|wrong|incorrect|nahi|nahin|nhi|nahi\s*ji|galat|नहीं|नही|गलत|नहीं,?\s*गलत\s*है|இல்லை|இல்ல|தவறு|illai|illa|no,?\s*change( it)?|nahi,?\s*badal(na|o|iye|ni)?(\s*(hai|h))?|नहीं,?\s*बदल(ना|ें|िए|नी)?(\s*है)?|இல்லை,?\s*மாற்ற(ணும்|வும்|ுங்கள்)?)$/iu;
 
 /** Yes-words that also stack ("s sari", "ok ok", "haan ji theek hai", "ஆமா சரி"). */
-const YES_WORDS = new Set(["yes", "yeah", "yep", "yup", "ok", "okay", "okk", "s", "ss", "sure", "correct", "right", "done", "fine", "haan", "han", "ha", "haa", "ji", "theek", "thik", "sahi", "hai", "h", "bilkul",
+const YES_WORDS = new Set(["that's", "thats", "that", "is", "it", "it's", "absolutely", "perfect", "yes", "yeah", "yep", "yup", "ok", "okay", "okk", "s", "ss", "sure", "correct", "right", "done", "fine", "haan", "han", "ha", "haa", "ji", "theek", "thik", "sahi", "hai", "h", "bilkul",
   "sari", "seri", "aama", "aam", "aamam", "please", "pls", "plz", "हाँ", "हां", "जी", "ठीक", "सही", "है", "बिल्कुल", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "சரிங்க", "ஆமாங்க", "👍", "👌", "✅", "🙏"]);
 const allYes = (t: string) => {
   const toks = t.toLowerCase().split(/[\s,.!]+/u).filter(Boolean);
-  return toks.length > 0 && toks.length <= 5 && toks.every((w) => YES_WORDS.has(w)) && toks.some((w) => !["hai", "h", "है", "ji", "जी", "please", "pls", "plz"].includes(w));
+  return toks.length > 0 && toks.length <= 5 && toks.every((w) => YES_WORDS.has(w)) && toks.some((w) => !["hai", "h", "है", "ji", "जी", "please", "pls", "plz", "that's", "thats", "that", "is", "it", "it's"].includes(w));
 };
 
 const stripTail = (t: string) => normalizeDigits(t.normalize("NFC")).trim().replace(/[.!?,;:।\s]+$/g, "").trim();

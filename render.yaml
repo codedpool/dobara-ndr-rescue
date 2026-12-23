@@ -18,6 +18,11 @@ services:
         sync: false
       - key: TMS_API_KEY
         sync: false
+      # voice calls: without these two the chat works as before and nothing rings
+      - key: CARTESIA_API_KEY
+        sync: false
+      - key: RUMIK_API_KEY
+        sync: false
       - key: CONSOLE_PASSWORD
         sync: false
       - key: SESSION_SECRET

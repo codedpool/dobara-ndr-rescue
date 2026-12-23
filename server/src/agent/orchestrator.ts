@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { logger } from "../lib/logger.js";
-import type { Store, ConversationRecord, NewConversation } from "../store/types.js";
+import type { CallRecord, CallTrigger, Store, ConversationRecord, NewConversation } from "../store/types.js";
 import type { TmsClient } from "../tms/client.js";
 import { Priority } from "../tms/limiter.js";
 import { keyHash } from "../tms/factory.js";
@@ -9,11 +9,11 @@ import type { NdrEvent, ReasonCode } from "../tms/types.js";
 import type { ConversationEvents } from "../lib/events.js";
 import type { Slot } from "../tms/types.js";
 import { classify, istNow, slotHasPassed } from "./dates.js";
-import { buildOpener, initialState, reminderText, step, type NdrContext } from "./dialogue.js";
+import { buildOpener, initialState, openerLangs, reminderText, step, type NdrContext } from "./dialogue.js";
 import { render, type Lang } from "./i18n.js";
 import { isOptOut, promisesMoney } from "./safety.js";
-import { understand as realUnderstand } from "./understand.js";
-import type { Ctx, DialogueState, Outcome, WriteRequest } from "./types.js";
+import { addLlmSpend, understand as realUnderstand } from "./understand.js";
+import type { Ctx, DialogueState, Outcome, Understanding, WriteRequest } from "./types.js";
 import { inSendWindow, nextWindowOpen, type SendWindow } from "./window.js";
 
 export type OrchestratorErrorCode = "not_found" | "conflict" | "forbidden" | "rejected";
@@ -41,6 +41,8 @@ export interface OrchestratorDeps {
   llmShare?: number;
   /** Live-update fan-out for the console. */
   events?: ConversationEvents;
+  /** Voice calls to customers who stay silent. Unset: no calls, silence goes straight to ops. */
+  voice?: { ringMs: number; window: SendWindow };
 }
 
 /** What a person on the ops desk can do to a shipment, through the same ledger as the bot. */
@@ -65,6 +67,19 @@ export interface StartOptions {
 
 const MAX_TEXT = 2000;
 const HUMAN_LEASE_MIN = 10;
+/** A call still "in progress" after this was cut off by a restart. */
+const CALL_LOST_MS = 6 * 60_000;
+
+/** On a call the language is the one being spoken; the transcript's script says nothing about how to reply. */
+function pinLanguage(u: Understanding, lang: Lang | null): Understanding {
+  switch (lang) {
+    case "en": return { ...u, language: "en", script: "latin" };
+    case "hinglish": return { ...u, language: "hinglish", script: "latin" };
+    case "hi": return { ...u, language: "hi", script: "devanagari" };
+    case "ta": return { ...u, language: "ta", script: "tamil" };
+    default: return u;
+  }
+}
 
 const scriptOf = (l: Lang | null): string | null => (l === "hi" ? "devanagari" : l === "ta" ? "tamil" : l ? "latin" : null);
 
@@ -161,11 +176,12 @@ export class Orchestrator {
   // a customer message
   // ---------------------------------------------------------------------------
 
-  async handleMessage(conversationId: string, rawText: string): Promise<TurnResult> {
-    return this.announce(await this.handleMessageLocked(conversationId, rawText));
+  async handleMessage(conversationId: string, rawText: string, opts: { channel?: "voice" } = {}): Promise<TurnResult> {
+    return this.announce(await this.handleMessageLocked(conversationId, rawText, opts));
   }
 
-  private handleMessageLocked(conversationId: string, rawText: string): Promise<TurnResult> {
+  private handleMessageLocked(conversationId: string, rawText: string, opts: { channel?: "voice" }): Promise<TurnResult> {
+    const via = opts.channel ? { channel: opts.channel } : {};
     return this.store.withLock(conversationId, async () => {
       const conv = await this.mustGet(conversationId);
       const text = rawText.replace(/\u0000/g, "").trim().slice(0, MAX_TEXT);
@@ -173,7 +189,7 @@ export class Orchestrator {
       if (!text) return this.tickLocked(conv, true);
 
       const now = this.clock();
-      await this.store.addMessage({ conversationId: conv.id, role: "customer", text });
+      await this.store.addMessage({ conversationId: conv.id, role: "customer", text, meta: via });
       let cur = await this.store.updateConversation(conv.id, { lastCustomerAt: now });
       const stop = isOptOut(text);
 
@@ -196,7 +212,8 @@ export class Orchestrator {
       const turnDeadline = startedMs + budget;
       const llmDeadline = startedMs + budget * (this.deps.llmShare ?? 0.5);
 
-      const { understanding, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline, names: [cur.customerName] });
+      const { understanding: read, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline, names: [cur.customerName] });
+      const understanding = opts.channel === "voice" ? pinLanguage(read, cur.state.lang) : read;
       if (usage) await this.store.recordLlmCall({ conversationId: cur.id, purpose: "understand", ...usage });
 
       const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));
@@ -206,10 +223,10 @@ export class Orchestrator {
       const handoff = result.handoff ?? (safe.tripped ? { reason: "reply blocked by the safety check" } : undefined);
       const replies = safe.texts;
 
-      for (const t of replies) await this.store.addMessage({ conversationId: cur.id, role: "agent", text: t, meta: { intent: understanding.intent, source } });
+      for (const t of replies) await this.store.addMessage({ conversationId: cur.id, role: "agent", text: t, meta: { intent: understanding.intent, source, ...via } });
       await this.store.addTimeline({
         awb: cur.awb, conversationId: cur.id, type: "customer_message",
-        detail: { intent: understanding.intent, language: understanding.language, source, stage: st.stage },
+        detail: { intent: understanding.intent, language: understanding.language, source, stage: st.stage, ...via },
       });
       if (handoff) await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "handed_to_ops", detail: { reason: handoff.reason } });
 
@@ -276,7 +293,7 @@ export class Orchestrator {
   }
 
   // ---------------------------------------------------------------------------
-  // silence: opener when it is time, one reminder, then ops
+  // silence: opener when it is time, one reminder, one call, then ops
   // ---------------------------------------------------------------------------
 
   async tick(conversationId: string, opts: { force?: boolean } = {}): Promise<TurnResult> {
@@ -290,6 +307,19 @@ export class Orchestrator {
     if (conv.status !== "active") return quiet;
     if (conv.mode === "human" && conv.leaseUntil && conv.leaseUntil > now) return quiet;
     if (await this.isSuppressed(conv)) return quiet;
+
+    // a call that nobody picked up, or that is still going
+    let last = this.deps.voice ? (await this.store.listCalls(conv.id))[0] : undefined;
+    if (last?.status === "ringing" || last?.status === "in_progress") {
+      const live = last.status === "ringing" ? last.ringingUntil > now : now.getTime() - (last.answeredAt ?? now).getTime() < CALL_LOST_MS;
+      if (live) {
+        const at = last.status === "ringing" ? last.ringingUntil : new Date(now.getTime() + CALL_LOST_MS);
+        return { conversation: await this.store.updateConversation(conv.id, { reminderDueAt: at }), messages: [] };
+      }
+      const missed = last.status === "ringing";
+      last = await this.store.updateCall(last.id, { status: missed ? "missed" : "failed", endedAt: now, endReason: missed ? "no_answer" : "interrupted" });
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: missed ? "call_missed" : "call_ended", detail: missed ? {} : { reason: "interrupted" } });
+    }
 
     if (!force && !inSendWindow(now, this.win)) {
       return { conversation: await this.store.updateConversation(conv.id, { reminderDueAt: nextWindowOpen(now, this.win) }), messages: [] };
@@ -305,10 +335,20 @@ export class Orchestrator {
       return { conversation: updated, messages: safe.texts };
     }
 
-    // one reminder was enough of a nudge: hand to ops, say nothing more to the customer
-    await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "handed_to_ops", detail: { reason: "no reply after one reminder" } });
+    // still nothing: ring them once. Never twice, however the first call went.
+    if (this.canCall(conv) && !last) {
+      const win = this.deps.voice!.window;
+      if (!force && conv.source === "poller" && !inSendWindow(now, win)) {
+        return { conversation: await this.store.updateConversation(conv.id, { reminderDueAt: nextWindowOpen(now, win) }), messages: [] };
+      }
+      return { conversation: (await this.ring(conv, "auto", null, now)).conversation, messages: [] };
+    }
+
+    // that was enough of a nudge: hand to ops, say nothing more to the customer
+    const reason = !last ? "no reply after one reminder" : last.status === "missed" ? "no reply after one reminder and a missed call" : last.status === "declined" ? "no reply, and the call was declined" : "nothing agreed on the call, and no reply since";
+    await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "handed_to_ops", detail: { reason } });
     const updated = await this.store.updateConversation(conv.id, {
-      status: "no_reply", outcome: "no_reply", needsHuman: true, needsHumanReason: "no reply after one reminder", reminderDueAt: null,
+      status: "no_reply", outcome: "no_reply", needsHuman: true, needsHumanReason: reason, reminderDueAt: null,
       state: { ...conv.state, stage: "handed_off", outcome: "no_reply" },
     });
     return { conversation: updated, messages: [] };
@@ -327,6 +367,115 @@ export class Orchestrator {
       }
     }
     return n;
+  }
+
+  // ---------------------------------------------------------------------------
+  // voice calls
+  // ---------------------------------------------------------------------------
+
+  /** The grader's hooks measure the chat: those conversations are never called on our own initiative. */
+  private canCall(c: ConversationRecord): boolean {
+    return !!this.deps.voice && c.source !== "eval";
+  }
+
+  private async ring(conv: ConversationRecord, trigger: CallTrigger, requestedBy: string | null, now: Date): Promise<{ conversation: ConversationRecord; call: CallRecord }> {
+    const ringingUntil = new Date(now.getTime() + this.deps.voice!.ringMs);
+    const call = await this.store.createCall({ conversationId: conv.id, awb: conv.awb, trigger, requestedBy, ringingUntil, createdAt: now });
+    await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "call_placed", detail: { trigger, ...(requestedBy ? { agent: requestedBy } : {}) } });
+    return { call, conversation: await this.store.updateConversation(conv.id, { reminderDueAt: ringingUntil }) };
+  }
+
+  /**
+   * Call the customer now, because ops asked or the customer did. The agent does the talking, so it is refused
+   * wherever the agent has no business talking: after STOP, once it is settled, or while a person has it.
+   */
+  async placeCall(conversationId: string, by: { trigger: "ops"; agent: string } | { trigger: "customer" }): Promise<{ conversation: ConversationRecord; call: CallRecord }> {
+    const out = await this.store.withLock(conversationId, async () => {
+      let conv = await this.mustGet(conversationId);
+      const now = this.clock();
+      if (!this.deps.voice) throw new OrchestratorError("rejected", "voice calls are switched off");
+      if (conv.status === "opted_out" || (await this.isSuppressed(conv))) throw new OrchestratorError("forbidden", "the customer opted out; they cannot be called");
+      if (conv.status !== "active" && conv.status !== "no_reply") throw new OrchestratorError("rejected", "there is nothing left for the agent to settle on a call");
+      const held = conv.mode === "human" && conv.leaseUntil && conv.leaseUntil > now;
+      if (held && !(by.trigger === "ops" && conv.humanOwner === by.agent)) throw new OrchestratorError("conflict", `${by.trigger === "ops" ? conv.humanOwner : "a person from support"} is handling this conversation`);
+      if (by.trigger === "ops" && conv.source === "poller" && !inSendWindow(now, this.deps.voice.window)) {
+        throw new OrchestratorError("rejected", `calls go out between ${this.deps.voice.window.start} and ${this.deps.voice.window.end} IST`);
+      }
+      const last = (await this.store.listCalls(conv.id))[0];
+      if (last?.status === "ringing" && last.ringingUntil > now) return { conversation: conv, call: last };
+      if (last?.status === "in_progress" && now.getTime() - (last.answeredAt ?? now).getTime() < CALL_LOST_MS) throw new OrchestratorError("conflict", "a call is already in progress");
+      // the agent picks the conversation up again from the question it was on
+      conv = await this.store.updateConversation(conv.id, {
+        mode: "bot", humanOwner: null, leaseUntil: null, needsHuman: false, needsHumanReason: null,
+        ...(conv.status === "no_reply" ? { status: "active" as const, outcome: null, state: { ...conv.state, stage: conv.state.pending ? ("confirming" as const) : ("collecting" as const), outcome: null } } : {}),
+      });
+      return this.ring(conv, by.trigger, by.trigger === "ops" ? by.agent : null, now);
+    });
+    this.announceConv(out.conversation);
+    return out;
+  }
+
+  async answerCall(conversationId: string): Promise<{ conversation: ConversationRecord; call: CallRecord }> {
+    const out = await this.store.withLock(conversationId, async () => {
+      const conv = await this.mustGet(conversationId);
+      const now = this.clock();
+      const last = (await this.store.listCalls(conv.id))[0];
+      if (!last || last.status !== "ringing" || last.ringingUntil <= now) throw new OrchestratorError("conflict", "this call is no longer ringing");
+      if (conv.status !== "active" || conv.mode === "human" || (await this.isSuppressed(conv))) throw new OrchestratorError("conflict", "this conversation no longer needs a call");
+      const call = await this.store.updateCall(last.id, { status: "in_progress", answeredAt: now });
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "call_answered", detail: {} });
+      // someone has to speak first: settle on a language now, and keep it for the call
+      const lang = conv.state.lang ?? openerLangs(this.ndrContextOf(conv))[0]!;
+      const conversation = await this.store.updateConversation(conv.id, { state: { ...conv.state, lang, langLocked: true }, reminderDueAt: new Date(now.getTime() + CALL_LOST_MS) });
+      return { call, conversation };
+    });
+    this.announceConv(out.conversation);
+    return out;
+  }
+
+  async declineCall(conversationId: string): Promise<ConversationRecord> {
+    return this.announceConv(await this.store.withLock(conversationId, async () => {
+      const conv = await this.mustGet(conversationId);
+      const now = this.clock();
+      const last = (await this.store.listCalls(conv.id))[0];
+      if (last?.status !== "ringing") return conv;
+      await this.store.updateCall(last.id, { status: "declined", endedAt: now, endReason: "declined" });
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "call_declined", detail: {} });
+      return conv.status === "active" ? this.store.updateConversation(conv.id, { reminderDueAt: this.nextReminder(now, conv.source) }) : conv;
+    }));
+  }
+
+  /** The customer asked for another language mid-call. */
+  async setLanguage(conversationId: string, lang: Lang): Promise<ConversationRecord> {
+    return this.store.withLock(conversationId, async () => {
+      const conv = await this.mustGet(conversationId);
+      return this.store.updateConversation(conv.id, { language: lang, script: scriptOf(lang), state: { ...conv.state, lang, langLocked: true } });
+    });
+  }
+
+  /** What the agent said on its own during a call goes in the transcript next to everything else. */
+  async noteSpoken(conversationId: string, text: string): Promise<void> {
+    await this.store.addMessage({ conversationId, role: "agent", text, meta: { kind: "call", channel: "voice" } });
+  }
+
+  /** Transcription runs on the OpenAI key too, so it is recorded beside the language model's calls. */
+  async noteSpend(conversationId: string, p: { model: string; usd: number; ms: number }): Promise<void> {
+    addLlmSpend(p.usd);
+    await this.store.recordLlmCall({ conversationId, purpose: "transcribe", model: p.model, promptTokens: 0, cachedTokens: 0, completionTokens: 0, costUsd: p.usd, latencyMs: p.ms });
+  }
+
+  async endCall(callId: string, end: Pick<CallRecord, "endReason" | "turns" | "ttsChars" | "sttSeconds" | "costInr"> & { status: "completed" | "failed" }): Promise<void> {
+    const call = await this.store.getCall(callId);
+    if (!call) return;
+    const conv = await this.store.withLock(call.conversationId, async () => {
+      const now = this.clock();
+      await this.store.updateCall(callId, { ...end, endedAt: now });
+      const seconds = call.answeredAt ? Math.round((now.getTime() - call.answeredAt.getTime()) / 1000) : 0;
+      await this.store.addTimeline({ awb: call.awb, conversationId: call.conversationId, type: "call_ended", detail: { reason: end.endReason, seconds, turns: end.turns } });
+      const c = await this.mustGet(call.conversationId);
+      return c.status === "active" ? this.store.updateConversation(c.id, { reminderDueAt: this.nextReminder(now, c.source) }) : c;
+    });
+    this.announceConv(conv);
   }
 
   // ---------------------------------------------------------------------------

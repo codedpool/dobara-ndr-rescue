@@ -19,6 +19,7 @@ export interface ConsoleDeps {
   cost: CostModel;
   llmBudgetUsd: number;
   secureCookies?: boolean;
+  voice?: boolean;
 }
 
 const COOKIE = "ndr_console";
@@ -116,7 +117,7 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
     r.get<{ Params: { id: string } }>("/conversations/:id", async (req, reply) => {
       const c = UUID.test(req.params.id) ? await d.store.getConversation(req.params.id) : null;
       if (!c) return reply.code(404).send({ error: "not_found", message: "no such conversation" });
-      const [messages, timeline, writes] = await Promise.all([d.store.listMessages(c.id), d.store.listTimeline(c.awb), d.store.listWrites({ awb: c.awb })]);
+      const [messages, timeline, writes, calls] = await Promise.all([d.store.listMessages(c.id), d.store.listTimeline(c.awb), d.store.listWrites({ awb: c.awb }), d.store.listCalls(c.id)]);
       return {
         conversation: {
           ...summary(c, messages[messages.length - 1]),
@@ -124,6 +125,9 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
           addressOnFile: { line1: c.state.onFile.line1, pincode: c.state.onFile.pincode, city: c.city },
           dialogue: { stage: c.state.stage, pending: c.state.pending, slots: c.state.slots, clarify: c.state.clarify, decisions: c.state.decisions, lang: c.state.lang },
         },
+        // the agent may call while there is still something to settle
+        canCall: (d.voice ?? false) && (c.status === "active" || c.status === "no_reply"),
+        calls: calls.map((k) => ({ id: k.id, trigger: k.trigger, requestedBy: k.requestedBy, status: k.status, at: k.createdAt, answeredAt: k.answeredAt, endedAt: k.endedAt, endReason: k.endReason, turns: k.turns, costInr: k.costInr })),
         messages: messages.map((m) => ({ id: m.id, role: m.role, text: m.text, meta: m.meta, at: m.createdAt })),
         timeline: timeline.map((t) => ({ id: t.id, type: t.type, detail: t.detail, at: t.createdAt, conversationId: t.conversationId })),
         writes: writes.map((w) => ({ id: w.id, action: w.action, payload: w.payload, status: w.status, attempts: w.attempts, error: w.error, at: w.createdAt, updatedAt: w.updatedAt })),
@@ -165,6 +169,10 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
 
     r.post("/conversations/:id/takeover", withConv(async (id, agent) => ({ conversation: summary(await d.orch.takeover(id, agent), undefined) })));
     r.post("/conversations/:id/release", withConv(async (id, agent) => ({ conversation: summary(await d.orch.release(id, agent), undefined) })));
+    r.post("/conversations/:id/call", withConv(async (id, agent) => {
+      const { conversation, call } = await d.orch.placeCall(id, { trigger: "ops", agent });
+      return { conversation: summary(conversation, undefined), call: { id: call.id, status: call.status, ringingUntil: call.ringingUntil } };
+    }));
     r.post("/conversations/:id/messages", withConv(async (id, agent, b: { text: string }) => {
       const res = await d.orch.humanSend(id, agent, b.text);
       return { conversation: summary(res.conversation, undefined) };

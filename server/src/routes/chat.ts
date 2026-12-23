@@ -7,7 +7,7 @@ import type { Signer } from "../console/session.js";
 import type { ConversationEvents } from "../lib/events.js";
 import { logger } from "../lib/logger.js";
 import { RateLimiter } from "../lib/rateLimit.js";
-import type { ConversationRecord, MessageRecord, Store } from "../store/types.js";
+import type { CallRecord, ConversationRecord, MessageRecord, Store } from "../store/types.js";
 import { TmsRejectedError, type TmsClient } from "../tms/client.js";
 import { keyHash } from "../tms/factory.js";
 import { REASONS } from "../tms/types.js";
@@ -22,6 +22,8 @@ export interface ChatDeps {
   demoApiKey?: string;
   limits?: Partial<ChatLimits>;
   now?: () => number;
+  /** Calls can be answered (speech keys are set). */
+  voice?: boolean;
 }
 
 export interface ChatLimits {
@@ -53,8 +55,18 @@ const demoBody = z.object({
 });
 
 /** What the customer sees: their own messages and ours. No internal notes, no phone, no ops names. */
-function publicView(c: ConversationRecord, messages: MessageRecord[]) {
+function publicView(c: ConversationRecord, messages: MessageRecord[], calls: CallRecord[], voice: boolean, now: number) {
+  const last = calls[0];
+  const live = last && ((last.status === "ringing" && last.ringingUntil.getTime() > now) || last.status === "in_progress") ? last : null;
+  const open = c.status === "active" && c.mode === "bot";
   return {
+    voice: {
+      enabled: voice,
+      canCall: voice && !live && (open || c.status === "no_reply"),
+      call: live ? { status: live.status, trigger: live.trigger, ringingUntil: live.ringingUntil } : null,
+    },
+    // the demo customer can fast-forward the silence instead of waiting hours for the reminder and the call
+    skip: c.source !== "chat" || !open || live ? null : !c.reminderSent ? "reminder" : voice && !last ? "call" : "handoff",
     conversation: {
       brand: c.brand, firstName: c.customerName.split(/\s+/)[0] ?? "", awb: c.awb, codAmount: c.codAmount, status: c.status, language: c.language,
       // after STOP we keep the transcript readable but say plainly that nothing more will come
@@ -64,7 +76,7 @@ function publicView(c: ConversationRecord, messages: MessageRecord[]) {
     quickReplies: c.state.stage === "confirming" && c.mode === "bot" && c.status === "active" ? QUICK_REPLIES[c.state.lang ?? "en"] : [],
     messages: messages
       .filter((m) => m.role !== "system")
-      .map((m) => ({ id: m.id, from: m.role === "customer" ? "customer" : m.role === "human" ? "support" : "bot", text: m.text, at: m.createdAt })),
+      .map((m) => ({ id: m.id, from: m.role === "customer" ? "customer" : m.role === "human" ? "support" : "bot", text: m.text, at: m.createdAt, spoken: m.meta.channel === "voice" })),
   };
 }
 
@@ -77,6 +89,10 @@ export function registerChatRoutes(app: App, d: ChatDeps): void {
   const tooMany = (reply: FastifyReply, retryAfter: number, message: string) =>
     reply.code(429).header("retry-after", String(retryAfter)).send({ error: "rate_limited", message });
 
+  const viewOf = async (c: ConversationRecord) => {
+    const [messages, calls] = await Promise.all([d.store.listMessages(c.id), d.store.listCalls(c.id)]);
+    return publicView(c, messages, calls, d.voice ?? false, (d.now ?? Date.now)());
+  };
   const conversationOf = async (req: FastifyRequest<{ Params: { token: string } }>) => {
     const id = readChatToken(d.signer, req.params.token);
     return id ? d.store.getConversation(id) : null;
@@ -86,8 +102,35 @@ export function registerChatRoutes(app: App, d: ChatDeps): void {
   app.get<{ Params: { token: string } }>("/api/chat/:token", async (req, reply) => {
     const c = await conversationOf(req);
     if (!c) return expired(reply);
-    return publicView(c, await d.store.listMessages(c.id));
+    return viewOf(c);
   });
+
+  const limited = (req: FastifyRequest, reply: FastifyReply, id: string) => {
+    const wait = rl.take(`act:${id}`, limits.messagesPerConversationPerMin, 60_000) || rl.take(`ip:${req.ip}`, limits.messagesPerIpPerMin, 60_000);
+    return wait ? tooMany(reply, wait, "too many requests, please wait a moment") : null;
+  };
+  const acting = (fn: (c: ConversationRecord) => Promise<unknown>) => async (req: FastifyRequest<{ Params: { token: string } }>, reply: FastifyReply) => {
+    const c = await conversationOf(req);
+    if (!c) return expired(reply);
+    const stop = limited(req, reply, c.id);
+    if (stop) return stop;
+    try {
+      await fn(c);
+    } catch (err) {
+      if (err instanceof OrchestratorError) return reply.code(err.code === "conflict" ? 409 : 422).send({ error: err.code, message: err.message });
+      throw err;
+    }
+    return viewOf((await d.store.getConversation(c.id))!);
+  };
+
+  // "talk instead": the agent calls back straight away
+  app.post("/api/chat/:token/call", acting((c) => d.orch.placeCall(c.id, { trigger: "customer" })));
+  app.post("/api/chat/:token/call/decline", acting((c) => d.orch.declineCall(c.id)));
+  // demo chats only: act as if the wait for a reply had passed
+  app.post("/api/chat/:token/skip-wait", acting(async (c) => {
+    if (c.source !== "chat") throw new OrchestratorError("forbidden", "only demo chats can skip the wait");
+    await d.orch.tick(c.id, { force: true });
+  }));
 
   app.post<{ Params: { token: string } }>("/api/chat/:token/messages", async (req, reply) => {
     const c = await conversationOf(req);
@@ -103,8 +146,7 @@ export function registerChatRoutes(app: App, d: ChatDeps): void {
       logger.error({ err, conversationId: c.id }, "chat message failed");
       return reply.code(500).send({ error: "internal", message: "sorry, something went wrong; please try again" });
     }
-    const fresh = (await d.store.getConversation(c.id))!;
-    return publicView(fresh, await d.store.listMessages(c.id));
+    return viewOf((await d.store.getConversation(c.id))!);
   });
 
   // the customer's page listens for messages that do not answer theirs: a person replying, or a reminder
