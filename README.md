@@ -178,6 +178,14 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and
 a fresh Postgres, the build, and a Docker build with a health check. Render deploys a commit only once CI passes. It
 spends nothing on the model or the TMS.
 
+## AI usage log
+
+| Where | What AI did |
+|---|---|
+| Building it | An AI coding assistant was used throughout. It wrote most of the code, tests, docs and artwork, under my direction |
+| My part | Set the scope and priorities, chose between the options it proposed, directed the design, deployed the app and tested it by hand. That testing found bugs such as "cod" being misread and the call agent hearing its own voice |
+| Inside the product | OpenAI models read customer messages into a fixed form and transcribe calls; Cartesia and Rumik handle speech. No model writes a reply: every one is a template |
+
 ## Known limits
 
 - One process only: the conversation lock and the rate limiters are in memory. That fits the brief's volume;
