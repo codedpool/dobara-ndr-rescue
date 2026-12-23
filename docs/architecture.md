@@ -311,6 +311,8 @@ only ever use the key's hash.
   public rate limits. That is right for one Render instance and the brief's volume (2,000 NDRs). Two instances
   would need Postgres advisory locks for conversations and a shared limiter (Postgres or Redis); the `Store`
   interface already keeps that change in one place. The inbox claims already work with several workers.
+- **STOP covers the phone number for real customers, and one shipment for sandbox and grader runs.** Every sandbox
+  NDR shares one phone number, so a STOP in one test would otherwise silence all the others.
 - **Web chat instead of WhatsApp.** The brief asks for a WhatsApp-style web chat. The send window, single reminder
   and STOP handling follow WhatsApp Business rules, so a real channel would plug in at the orchestrator's message
   boundary.
