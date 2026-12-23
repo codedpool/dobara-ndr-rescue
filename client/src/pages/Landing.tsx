@@ -1,8 +1,7 @@
 import { useRef } from "react";
 import { Logo } from "../components/brand";
 import { Link } from "../lib/router";
-import { DeskPerson, KavyaWithPhone } from "../scene/cast";
-import { C, dots } from "../scene/ink";
+import { CustomerPoster, DeskPoster } from "../scene/Posters";
 import { BEATS, Scene, usePlayback } from "../scene/Scene";
 import { Sky } from "../scene/Street";
 
@@ -28,17 +27,13 @@ export function LandingPage() {
         <h2 id="which-side">Which side of the door are you on?</h2>
         <div className="bills-row">
           <Link className="bill bill-customer" href="/try" transition="customer">
-            <span className="bill-paper" aria-hidden="true">
-              <svg viewBox="-70 -186 120 156"><circle cx="0" cy="-92" r="66" fill={C.ochre} opacity="0.45" /><circle cx="0" cy="-92" r="66" fill={dots("ochre")} /><g transform="translate(4 0)"><KavyaWithPhone /></g></svg>
-            </span>
+            <span className="bill-paper" aria-hidden="true"><CustomerPoster /></span>
             <strong>I'm the customer</strong>
-            <span className="bill-what">My parcel didn't come.</span>
+            <span className="bill-what">My parcel didn't{"\u00a0"}come.</span>
             <span className="bill-go">Try the chat</span>
           </Link>
           <Link className="bill bill-desk" href="/console" transition="desk">
-            <span className="bill-paper" aria-hidden="true">
-              <svg viewBox="-84 -172 158 226"><circle cx="0" cy="-74" r="82" fill={C.pale} /><DeskPerson /></svg>
-            </span>
+            <span className="bill-paper" aria-hidden="true"><DeskPoster /></span>
             <strong>I'm at the{"\u00a0"}desk</strong>
             <span className="bill-what">Show me who needs help.</span>
             <span className="bill-go">Open the console</span>

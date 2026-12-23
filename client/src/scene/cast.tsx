@@ -199,32 +199,6 @@ export function KavyaWithPhone() {
   );
 }
 
-/** Whoever has the desk today, facing left: headset, laptop, a glass of cutting chai. Sits behind y=0. */
-export function DeskPerson() {
-  return (
-    <g>
-      <path d="M-26 2C-32-46-28-82-14-92Q8-102 28-90C44-76 46-36 44 2z" fill={C.mid} {...LINE} />
-      <path d="M-10-92L4-74 18-94" fill={C.paper} {...LINE} strokeWidth="2.500" />
-      <Joint at={[2, -94]} a="d-head">
-        <path d="M-7 8V-8H9V8z" fill={C.skin} />
-        <path d="M15-24C15-38-15-40-16-24L-21-15-16-12C-16-2-8 3 0 2 10 0 15-10 15-24z" fill={C.skin} {...LINE} strokeWidth="2.500" />
-        <path d="M-16-22C-24-42-4-52 10-44 24-38 23-18 16-9 14-14 13-22 8-27-2-31-10-27-16-22z" fill={C.hair} {...LINE} strokeWidth="2.500" />
-        <circle cx="-10" cy="-18" r="5.500" fill={C.paper} stroke={C.deep} strokeWidth="2.200" /><circle cx="-11" cy="-18" r="1.900" fill={C.hair} /><path d="M-4-18H9" stroke={C.deep} strokeWidth="2.200" />
-        <path d="M-15-6q4 4 9 1" fill="none" stroke={C.brick} strokeWidth="2.500" strokeLinecap="round" />
-        <path d="M11-12C24-24 22-46 0-49" fill="none" stroke={C.coral} strokeWidth="5" strokeLinecap="round" />
-        <path d="M11-8Q6 6-12 3" fill="none" stroke={C.deep} strokeWidth="2.500" strokeLinecap="round" /><circle cx="-13" cy="3" r="3" fill={C.deep} />
-        <ellipse cx="11" cy="-14" rx="6" ry="8" fill={C.coral} {...LINE} strokeWidth="2.500" />
-      </Joint>
-      <path d="M20-72L16-22-26-14" fill="none" stroke={C.deep} strokeWidth="20" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M16-22L-26-14" stroke={C.skin} strokeWidth="12" strokeLinecap="round" />
-      <path d="M20-72L16-24" stroke={C.mid} strokeWidth="14" strokeLinecap="round" />
-      <path d="M-78-54h8l12 48h-8z" fill={C.haze} {...LINE} strokeWidth="2.500" /><path d="M-66-8h52v8h-52z" fill={C.haze} {...LINE} strokeWidth="2.500" />
-      <g transform="translate(-14 0)"><path d="M64-30h20l-3 30H67z" fill={C.kraftDark} {...LINE} strokeWidth="2.500" /><path d="M64-30h20l-.8 7H64.800z" fill={C.paper} /><path d="M70-38q-4-6 0-11t0-11" fill="none" stroke={C.haze} strokeWidth="2.500" strokeLinecap="round" /></g>
-      <path d="M-120 0h260v16h-260z" fill={C.kraft} {...LINE} /><path d="M-120 16h260v70h-260z" fill={C.haze} {...LINE} />
-    </g>
-  );
-}
-
 /** The street dog who lives outside 14/2. `still` is fast asleep, whatever else is going on. */
 export function Dog({ still = false }: { still?: boolean }) {
   return (
