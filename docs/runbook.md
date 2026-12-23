@@ -17,7 +17,7 @@ Edit tables by hand only where a section below says so.
 | Console | `/console` (password `CONSOLE_PASSWORD`), metrics at `/console/metrics`, brand rules at `/console/brands` |
 | Logs | JSON lines (pino) on stdout; phone numbers, emails and other PII are redacted before they are written |
 | Settings | [.env.example](../.env.example), every variable with its default |
-| Background loops | Poll NDRs every 60 s · drain inbox every 5 s · reminders and calls every 30 s · unanswered turns every 15 s · reconcile writes every 2 min |
+| Background loops | Poll NDRs every 60 s · drain inbox every 5 s · reminders and calls every 30 s · unanswered turns every 15 s · reconcile writes every 2 min. All but polling pause when nothing is happening ([why](../ARCHITECTURE.md#life-of-an-ndr)) |
 
 ## Deploy and roll back
 
@@ -42,6 +42,9 @@ anyway is picked up again within a minute, with the same idempotency key (see "R
 
 **The Render free tier sleeps after 15 idle minutes.** UptimeRobot's ping keeps it awake. While it sleeps,
 nothing polls and no reminders go out; they catch up on wake, because reminders are stored with a due time.
+
+**Keep an eye on two monthly allowances.** Neon: 100 compute hours a project; when they run out the database stops until
+the next month (Neon console → project → usage). Render: 750 free hours a workspace, shared by every free service in it.
 
 ## The TMS is failing (5xx, timeouts, 429)
 

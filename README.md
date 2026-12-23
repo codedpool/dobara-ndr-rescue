@@ -13,22 +13,33 @@ console shows every conversation live and lets a person take over.
 **Live:** https://dobara-ndr-rescue.onrender.com. Pick "customer" to play the person whose parcel didn't arrive, or
 "agent" for the ops desk.
 
-## What it does, by milestone
+## Test login
 
-| Brief | How |
+| Where | Login |
 |---|---|
-| **M1 Discovery** | [docs/discovery.md](docs/discovery.md): users, success metrics with targets, scope, decisions, risks, week-1 plan |
-| **M2 TMS integration** | Polls open NDRs into an idempotent inbox; 26 req/min per key, 8 of them reserved for live chats; retries with backoff and `Retry-After`; typed responses |
-| **M3 Conversation agent** | Opener per failure reason in the customer's language; collects slot, address (house, landmark, serviceable pincode), prepaid or return; confirms back before acting; one reminder, one voice call, then ops; polite close on refusal or abuse |
-| **M4 Write-back** | Every write: look at the shipment first, record intent, send with an idempotency key, settle a lost response by reading the shipment back, reconcile leftovers. Never writes over a return |
-| **M5 Ops console** | Live queue with filters, transcript, shipment timeline, TMS writes; take over and reply as support; human actions through the same rules; metrics with cost per rescued shipment |
-| **M6 Safety** | PII masked before the model and in logs; replies are templates and a final screen blocks money words; STOP is handled by rules before the model and stops every outbound path |
-| **Bonus: voice call** | A customer who stays silent after the reminder gets a call from the agent, in the browser, in their language. They can talk, type or decline. It runs the same dialogue, rules and ledger as the chat |
-| **Bonus: pincode check** | An address is only accepted once the TMS calls its pincode serviceable; the desk sees the same check as it types |
-| **Bonus: scripts** | Replies in Tamil and Devanagari script, following whichever script the customer writes in |
-| **Good to have** | Per-brand tone, languages, allowed actions and calls, with a live preview at `/console/brands`; an eval harness with confidence ranges and cost per rescue |
+| Customer side: `/`, `/try` and the chat links | None |
+| Ops console: [`/console`](https://dobara-ndr-rescue.onrender.com/console) | Any name (it is shown on what you do), password `Dobara@123` |
 
-How each part works and why: [docs/architecture.md](docs/architecture.md). Running it in production, from stuck
+The password is public on purpose: the console holds sandbox shipments only.
+
+## Feature status
+
+Everything in the brief is built and working on the live link.
+
+| Brief | Status | How |
+|---|---|---|
+| **M1 Discovery** | Done | [docs/discovery.md](docs/discovery.md): users, success metrics with targets, scope, decisions, risks, week-1 plan |
+| **M2 TMS integration** | Live | Polls open NDRs into an idempotent inbox; 26 req/min per key, 8 of them reserved for live chats; retries with backoff and `Retry-After`; typed responses |
+| **M3 Conversation agent** | Live | Opener per failure reason in the customer's language; collects slot, address (house, landmark, serviceable pincode), prepaid or return; confirms back before acting; one reminder, one voice call, then ops; polite close on refusal or abuse |
+| **M4 Write-back** | Live | Every write: look at the shipment first, record intent, send with an idempotency key, settle a lost response by reading the shipment back, reconcile leftovers. Never writes over a return |
+| **M5 Ops console** | Live | Live queue with filters, transcript, shipment timeline, TMS writes; take over and reply as support; human actions through the same rules; metrics with cost per rescued shipment |
+| **M6 Safety** | Live | PII masked before the model and in logs; replies are templates and a final screen blocks money words; STOP is handled by rules before the model and stops every outbound path |
+| **Bonus: voice call** | Live | A customer who stays silent after the reminder gets a call from the agent, in the browser, in their language. They can talk, type or decline. It runs the same dialogue, rules and ledger as the chat |
+| **Bonus: pincode check** | Live | An address is only accepted once the TMS calls its pincode serviceable; the desk sees the same check as it types |
+| **Bonus: scripts** | Live | Replies in Tamil and Devanagari script, following whichever script the customer writes in |
+| **Good to have** | Live | Per-brand tone, languages, allowed actions and calls, with a live preview at `/console/brands`; an eval harness with confidence ranges and cost per rescue |
+
+How each part works and why: [ARCHITECTURE.md](ARCHITECTURE.md), with the diagram, data model and trade-offs. Running it in production, from stuck
 writes to rotating keys: [docs/runbook.md](docs/runbook.md).
 
 ## Grader hooks
@@ -117,7 +128,7 @@ docker run --env-file .env -p 8080:8080 dobara
 ### Tests and evals
 
 ```bash
-npm test                                         # 435 tests, no network
+npm test                                         # 444 tests, no network
 npm run typecheck
 PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
 
@@ -159,7 +170,8 @@ server/
   scripts/         eval runner, live sandbox check
   tests/           Vitest suites, fake TMS
 client/src/        React: landing page, demo, chat and call, console, metrics, brand rules
-docs/              discovery, architecture, runbook, TMS notes, eval reports
+ARCHITECTURE.md    design, diagram, data model, trade-offs
+docs/              discovery, runbook, TMS notes, eval reports
 ```
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: typecheck, the tests on
@@ -169,8 +181,9 @@ spends nothing on the model or the TMS.
 ## Known limits
 
 - One process only: the conversation lock and the rate limiters are in memory. That fits the brief's volume;
-  [architecture.md](docs/architecture.md#choices-and-their-limits) says what changes for more instances.
+  [ARCHITECTURE.md](ARCHITECTURE.md#trade-offs) says what changes for more instances.
 - Calls ring in the customer's browser, on the chat link. Ringing a real phone number needs a telephony provider;
-  [architecture.md](docs/architecture.md#voice-calls) says where it plugs in.
+  [ARCHITECTURE.md](ARCHITECTURE.md#voice-calls) says where it plugs in.
 - Hindi and Tamil templates have not been reviewed by a native speaker.
+- After ten quiet minutes the database is left to sleep, so the first message after a lull takes a little longer.
 - Nothing is deleted automatically; the [runbook](docs/runbook.md#personal-data) has the query and the retention we suggest.

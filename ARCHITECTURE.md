@@ -1,6 +1,6 @@
 # Architecture
 
-How Dobara, the NDR rescue agent, is put together, and why. Operating it is in [runbook.md](runbook.md). The short version: one Node process holds a deterministic
+How Dobara, the NDR rescue agent, is put together, and why. Operating it is in [runbook.md](docs/runbook.md). The short version: one Node process holds a deterministic
 dialogue state machine. A language model only reads customer messages into a fixed form. Every TMS write goes
 through a ledger that can survive a lost response. The README covers setup; this document covers the design.
 
@@ -32,19 +32,19 @@ flowchart LR
 
 | Part | File | Job |
 |---|---|---|
-| TMS client | [server/src/tms/client.ts](../server/src/tms/client.ts) | Typed calls, retries with jittered backoff, `Retry-After`, per-call deadlines, read-back after ambiguous writes |
-| Rate limiter | [server/src/tms/limiter.ts](../server/src/tms/limiter.ts) | Sliding window, 26 per minute per key, priority lanes: chat 0, reconcile 1, poll 2 |
-| Write ledger | [server/src/tms/ledger.ts](../server/src/tms/ledger.ts) | Look first, record intent, write with an idempotency key, settle lost responses, reconcile |
-| Intake | [server/src/workers/ingest.ts](../server/src/workers/ingest.ts) | Poll open NDRs into an inbox; drain the inbox into conversations |
-| Orchestrator | [server/src/agent/orchestrator.ts](../server/src/agent/orchestrator.ts) | One customer turn end to end; openers, reminders, takeover, human actions |
-| Understand | [server/src/agent/understand.ts](../server/src/agent/understand.ts) | PII masking, model call with a strict schema, rule fallback, spend cap |
-| Dialogue | [server/src/agent/dialogue.ts](../server/src/agent/dialogue.ts) | State machine: what to ask, what to confirm, when to write |
-| Brand rules | [server/src/agent/brand.ts](../server/src/agent/brand.ts) | Tone, languages, allowed actions and calls per brand; validated, cached, logged with who changed them |
-| Pincodes | [server/src/tms/pincodes.ts](../server/src/tms/pincodes.ts) | Serviceability answers from the TMS, cached per account, shared by the agent and the desk |
-| Voice | [server/src/voice/](../server/src/voice/) | One call: turn taking, listening, speaking, limits, cost |
-| Dates | [server/src/agent/dates.ts](../server/src/agent/dates.ts) | Day and slot parsing in four languages; window and Sunday rules |
-| Safety | [server/src/agent/safety.ts](../server/src/agent/safety.ts), [pii.ts](../server/src/agent/pii.ts) | STOP detection, money-promise check, masking and log redaction |
-| Store | [server/src/store/](../server/src/store/) | `Store` interface with Postgres (Drizzle) and in-memory versions that pass the same contract tests |
+| TMS client | [server/src/tms/client.ts](server/src/tms/client.ts) | Typed calls, retries with jittered backoff, `Retry-After`, per-call deadlines, read-back after ambiguous writes |
+| Rate limiter | [server/src/tms/limiter.ts](server/src/tms/limiter.ts) | Sliding window, 26 per minute per key, priority lanes: chat 0, reconcile 1, poll 2 |
+| Write ledger | [server/src/tms/ledger.ts](server/src/tms/ledger.ts) | Look first, record intent, write with an idempotency key, settle lost responses, reconcile |
+| Intake | [server/src/workers/ingest.ts](server/src/workers/ingest.ts) | Poll open NDRs into an inbox; drain the inbox into conversations |
+| Orchestrator | [server/src/agent/orchestrator.ts](server/src/agent/orchestrator.ts) | One customer turn end to end; openers, reminders, takeover, human actions |
+| Understand | [server/src/agent/understand.ts](server/src/agent/understand.ts) | PII masking, model call with a strict schema, rule fallback, spend cap |
+| Dialogue | [server/src/agent/dialogue.ts](server/src/agent/dialogue.ts) | State machine: what to ask, what to confirm, when to write |
+| Brand rules | [server/src/agent/brand.ts](server/src/agent/brand.ts) | Tone, languages, allowed actions and calls per brand; validated, cached, logged with who changed them |
+| Pincodes | [server/src/tms/pincodes.ts](server/src/tms/pincodes.ts) | Serviceability answers from the TMS, cached per account, shared by the agent and the desk |
+| Voice | [server/src/voice/](server/src/voice/) | One call: turn taking, listening, speaking, limits, cost |
+| Dates | [server/src/agent/dates.ts](server/src/agent/dates.ts) | Day and slot parsing in four languages; window and Sunday rules |
+| Safety | [server/src/agent/safety.ts](server/src/agent/safety.ts), [pii.ts](server/src/agent/pii.ts) | STOP detection, money-promise check, masking and log redaction |
+| Store | [server/src/store/](server/src/store/) | `Store` interface with Postgres (Drizzle) and in-memory versions that pass the same contract tests |
 
 ## Life of an NDR
 
@@ -52,7 +52,7 @@ flowchart LR
    40 requests, more than a minute's allowance. So every 60 s the poller reads the last page, where new NDRs land, goes
    back from there while it keeps finding new ones, and re-reads two older pages in turn. Each NDR goes into `ndr_inbox`
    keyed on `ndr_id`, so the same NDR seen twice is a no-op.
-2. **Drain.** Every 5 s the drain claims up to 10 inbox rows with `FOR UPDATE SKIP LOCKED` and a lease. If the
+2. **Drain.** While there may be something queued, every 5 s the drain claims up to 10 inbox rows with `FOR UPDATE SKIP LOCKED` and a lease. If the
    process dies mid-claim, the rows come back after the lease. One poll takes in at most 20 new NDRs
    (`POLL_MAX_NEW_PER_CYCLE`), so a 2,000-row backlog doesn't become 2,000 messages at once.
 3. **Open.** A conversation is created and the opener is chosen by reason code and courier remark. The language
@@ -68,6 +68,13 @@ flowchart LR
 list doesn't say whether the customer has opted out. Background work may use 18 of our 26 requests a minute; after
 polling, that is about 14 new customers a minute, or 400 in 30 minutes, per TMS key. An `opted_out` field in the NDR
 list would remove that read; it is the first thing to ask the TMS team for.
+
+**When nothing is happening.** Neon's free plan gives 100 compute hours a month and suspends the database after five
+quiet minutes, so a loop that queries it every few seconds would use the month up in about 17 days. The TMS is still
+polled every minute, but from memory: the database is only asked about NDR ids this process hasn't seen. The other
+loops run at full speed for 10 minutes after any change to a conversation. Then they ask once when the next reminder,
+call or takeover is due and leave the database alone until that moment, looking in once an hour regardless
+([doze.ts](server/src/workers/doze.ts)).
 
 The grader's hook `POST /api/eval/conversations` skips steps 1–2. It reads the NDR with the key it is given and
 starts the conversation directly. A retried start for a conversation nobody has replied to yet returns the same
@@ -106,7 +113,7 @@ sequenceDiagram
 
 ### The model's job is narrow
 
-The model fills one form ([schema](../server/src/agent/understand.ts)): language, script, intent, the
+The model fills one form ([schema](server/src/agent/understand.ts)): language, script, intent, the
 customer's own day words, slot, house line, landmark, pincode, confidence. It never writes a reply, and a
 date it suggests is only a last resort (below).
 
@@ -126,9 +133,9 @@ date it suggests is only a last resort (below).
 
 ### The dialogue decides
 
-[dialogue.ts](../server/src/agent/dialogue.ts) is a plain state machine. Its stages are `collecting`,
+[dialogue.ts](server/src/agent/dialogue.ts) is a plain state machine. Its stages are `collecting`,
 `confirming`, `done`, `closed`, `opted_out` and `handed_off`. Every reply is a template in four languages
-([i18n.ts](../server/src/agent/i18n.ts)).
+([i18n.ts](server/src/agent/i18n.ts)).
 
 - **Nothing is written without a confirm-back.** "Wed 23 Dec, evening. Is that right?" A restatement
   ("haan cancel kar do" to a return) counts as yes. A new day or time during any confirmation reopens scheduling,
@@ -150,7 +157,7 @@ date it suggests is only a last resort (below).
 ## Write-back
 
 The brief's hardest requirement: the TMS sometimes loses the response to a write that succeeded.
-[ledger.ts](../server/src/tms/ledger.ts) handles every write, from the bot and from humans alike:
+[ledger.ts](server/src/tms/ledger.ts) handles every write, from the bot and from humans alike:
 
 1. **Look first.** Read the shipment. Refuse to write over `RTO_CONFIRMED` (the TMS would accept a re-attempt
    after RTO) or for an opted-out shipment. If the shipment is already in the wanted state, record success and
@@ -173,7 +180,7 @@ no reply for 45 seconds and runs that turn again. The decision number hasn't mov
 idempotency key, and the look-first step sees a change that already landed. After three tries the conversation goes
 to the desk.
 
-[crash.test.ts](../server/tests/crash.test.ts) starts the real server on Postgres and kills it with SIGKILL in the
+[crash.test.ts](server/tests/crash.test.ts) starts the real server on Postgres and kills it with SIGKILL in the
 middle of a write, once after the TMS applied it and once before. Both times the shipment ends up booked once and the
 customer gets one confirmation.
 
@@ -264,7 +271,7 @@ changes.
 
 ## Data model
 
-Postgres via Drizzle; migrations run at startup. All tables are in [schema.ts](../server/src/db/schema.ts).
+Postgres via Drizzle; migrations run at startup. All tables are in [schema.ts](server/src/db/schema.ts).
 
 | Table | Holds |
 |---|---|
@@ -298,7 +305,7 @@ only ever use the key's hash.
 | Two messages arrive at once | Per-conversation lock serialises them |
 | Human takes over mid-turn | Lease re-checked inside the lock before sending |
 
-## Choices and their limits
+## Trade-offs
 
 - **One service for the UI and the API.** The client and server are separate workspaces with separate builds; the
   client compiles to static files that Fastify serves from the same origin as `/api`. Same origin keeps the
@@ -307,6 +314,9 @@ only ever use the key's hash.
   the API in one deploy so they can't drift apart. If the UI ever needs a CDN, it moves to a static host that
   forwards `/api/*` here; no code changes.
 
+- **A sleeping database over instant recovery.** Letting the database sleep keeps the pilot free, at a price: a write
+  still unsettled 10 minutes after the last activity is checked hourly instead of every two minutes, and the first
+  request after a quiet spell waits for the database to wake. A paid database would not need this.
 - **One process.** The conversation lock is in-process (`KeyedMutex`), and so are the TMS rate limiter and the
   public rate limits. That is right for one Render instance and the brief's volume (2,000 NDRs). Two instances
   would need Postgres advisory locks for conversations and a shared limiter (Postgres or Redis); the `Store`
@@ -319,16 +329,16 @@ only ever use the key's hash.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 435): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 444): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
-- **Load test** ([load.test.ts](../server/tests/load.test.ts)): 2,000 NDRs through a TMS that fails and loses
+- **Load test** ([load.test.ts](server/tests/load.test.ts)): 2,000 NDRs through a TMS that fails and loses
   responses. In the last run, 3,160 requests met 479 injected faults; all 300 customers who replied were booked, none
   twice.
-- **Kill test** ([crash.test.ts](../server/tests/crash.test.ts)): described above.
-- **Conversation evals** ([server/scripts/eval.ts](../server/scripts/eval.ts)) replay scripted conversations
+- **Kill test** ([crash.test.ts](server/tests/crash.test.ts)): described above.
+- **Conversation evals** ([server/scripts/eval.ts](server/scripts/eval.ts)) replay scripted conversations
   through the real orchestrator and score what reached the TMS: the 300 public samples, and held-out sets written
   from the brief alone, without sight of the agent code. Reports carry a confusion matrix, 95% intervals and
   cost per rescue, and are in `docs/eval-*.md`.
-- **Live check** ([server/scripts/live-check.ts](../server/scripts/live-check.ts)) creates fresh NDRs in the real
+- **Live check** ([server/scripts/live-check.ts](server/scripts/live-check.ts)) creates fresh NDRs in the real
   sandbox and talks to them through the grader's hooks.
