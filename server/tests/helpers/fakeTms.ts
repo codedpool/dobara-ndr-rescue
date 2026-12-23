@@ -7,6 +7,8 @@ export type Fault =
   | "500_after_apply" // apply, then answer 500
   | "drop_after_apply" // apply, then kill the connection (response lost)
   | "drop_before_apply"
+  | "hang_before" // never answer, nothing applied
+  | "hang_after_apply" // apply, then never answer
   | { status: 429; retryAfter: string };
 
 export interface AppliedWrite {
@@ -37,6 +39,10 @@ export class FakeTms {
   idempotency = true;
   /** Pincodes that are well-formed but outside the courier's network. */
   readonly unserviceable = new Set<string>();
+  /** Faults drawn per request, for load tests. A queued fault goes first. */
+  chaos: ((method: string) => Fault | undefined) | null = null;
+  /** Called when a request is left hanging, so a test can act at that exact moment. */
+  onHang: (() => void) | null = null;
   private faults: Fault[] = [];
   private keyStore = new Map<string, unknown>();
   private ships = new Map<string, Ship>();
@@ -103,13 +109,16 @@ export class FakeTms {
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks).toString();
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    const fault = this.faults.shift();
+    // hangs are aimed at the next write; everything else hits whatever request comes next
+    const aimed = this.faults[0] === "hang_before" || this.faults[0] === "hang_after_apply";
+    const fault = aimed && req.method === "GET" ? undefined : this.faults.shift() ?? this.chaos?.(req.method ?? "GET");
 
     if (fault && typeof fault === "object") {
       return this.send(res, 429, { error: { code: "RATE_LIMITED", message: "slow down" } }, { "retry-after": fault.retryAfter });
     }
     if (fault === "500_before") return this.send(res, 500, { error: { code: "INTERNAL", message: "boom" } });
     if (fault === "drop_before_apply") return void req.socket.destroy();
+    if (fault === "hang_before") return void this.onHang?.();
 
     const key = (req.headers["idempotency-key"] as string | undefined) ?? null;
     const [, , resource, awb, action] = url.pathname.split("/"); // /v1/<resource>/<awb>/<action>
@@ -215,6 +224,7 @@ export class FakeTms {
 
     if (fault === "500_after_apply") return this.send(res, 500, { error: { code: "INTERNAL", message: "boom" } });
     if (fault === "drop_after_apply") return void req.socket.destroy();
+    if (fault === "hang_after_apply") return void this.onHang?.();
     return this.send(res, status, out);
   }
 }

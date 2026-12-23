@@ -12,6 +12,7 @@ import "./styles/landing.css";
 import "./styles/try.css";
 import "./styles/chat.css";
 import "./styles/call.css";
+import "./styles/brands.css";
 import "./styles/console.css";
 import "./styles/metrics.css";
 import { App } from "./App";

@@ -188,6 +188,16 @@ function contract(name: string, make: () => Store) {
       for (const id of ids.slice(2)) await s.finishNdr(id, "skipped");
     });
 
+    it("keeps one row of rules per brand, and knows which brands have shipments", async () => {
+      const name = `${tag}-Brand`;
+      await s.saveBrand(name, { tone: "warm" }, "Asha");
+      const r = await s.saveBrand(name, { tone: "formal", languages: ["en"] }, "Ravi");
+      expect(r).toMatchObject({ name, config: { tone: "formal", languages: ["en"] }, updatedBy: "Ravi" });
+      expect(r.updatedAt).toBeInstanceOf(Date);
+      expect((await s.listBrands()).filter((b) => b.name === name)).toHaveLength(1);
+      expect((await s.brandNames()).length).toBeGreaterThan(0);
+    });
+
     it("serialises work on one conversation", async () => {
       const order: string[] = [];
       const a = s.withLock("x", async () => { await new Promise((r) => setTimeout(r, 20)); order.push("a"); });
@@ -221,6 +231,7 @@ if (process.env.PG_TEST === "1") {
     await db.delete(schema.suppressions).where(like(schema.suppressions.awb, "AWB1"));
     await db.delete(schema.llmCalls).where(like(schema.llmCalls.purpose, "test"));
     await db.delete(schema.suppressions).where(like(schema.suppressions.phoneHash, `ph-%`));
+    await db.delete(schema.brands).where(like(schema.brands.name, `${tag}-%`));
     await close();
   });
 }

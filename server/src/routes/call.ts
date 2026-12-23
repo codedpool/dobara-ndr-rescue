@@ -83,7 +83,7 @@ export async function registerCallRoutes(app: App, d: CallDeps): Promise<void> {
         const { conversation, call } = await d.orch.answerCall(id);
         const voice = d.newVoice(conversation.state.lang ?? "en");
         session = new CallSession({
-          orch: d.orch, voice, stt: d.stt, send,
+          orch: d.orch, policy: d.orch.policyFor(conversation.brand), voice, stt: d.stt, send,
           audio: (pcm) => { if (socket.readyState === socket.OPEN) socket.send(pcm, { binary: true }); },
           close: () => socket.close(1000),
           limits: { ...(d.maxCallMs ? { maxMs: d.maxCallMs } : {}), ...d.limits },

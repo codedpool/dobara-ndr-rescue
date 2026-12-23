@@ -2,11 +2,13 @@ import { bigserial, index, integer, jsonb, numeric, pgTable, primaryKey, text, t
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
-/** Per-brand behaviour: tone, allowed actions, languages, quiet hours. */
+/** What each brand lets the agent say and do: tone, languages, allowed actions, voice calls. */
 export const brands = pgTable("brands", {
   name: text("name").primaryKey(),
   config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  updatedBy: text("updated_by"),
 });
 
 /** Every NDR the TMS has told us about (inbox). The unique ndr_id makes re-delivery harmless. */

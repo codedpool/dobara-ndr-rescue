@@ -82,6 +82,20 @@ export interface ConversationDetail {
   writes: { id: string; action: string; payload: Record<string, unknown>; status: string; attempts: number; error: string | null; at: string; updatedAt: string }[];
 }
 
+export type Lang4 = "en" | "hinglish" | "hi" | "ta";
+export interface BrandPolicy {
+  tone: "standard" | "warm" | "formal";
+  languages: Lang4[];
+  actions: { address: boolean; prepaid: boolean; rto: boolean };
+  calls: boolean;
+}
+export interface BrandRow {
+  name: string;
+  policy: BrandPolicy;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
 export interface Breakdown {
   key: string;
   n: number;
@@ -115,7 +129,7 @@ export interface Metrics {
 export interface ChatView {
   conversation: { brand: string; firstName: string; awb: string; codAmount: number; status: Status; language: string | null; optedOut: boolean };
   messages: { id: number; from: "customer" | "bot" | "support"; text: string; at: string; spoken: boolean }[];
-  voice: { enabled: boolean; canCall: boolean; call: { status: "ringing" | "in_progress"; trigger: "auto" | "ops" | "customer"; ringingUntil: string } | null };
+  voice: { enabled: boolean; languages: Lang4[]; canCall: boolean; call: { status: "ringing" | "in_progress"; trigger: "auto" | "ops" | "customer"; ringingUntil: string } | null };
   /** Calls that are over. */
   calls: { id: string; at: string; answered: boolean; declined: boolean; seconds: number }[];
   /** Demo chats: what happens next if the customer stays silent. */

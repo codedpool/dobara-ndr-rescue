@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, ilike, inArray, isNotNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/index.js";
-import { calls, conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
+import { brands, calls, conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
 import {
   ARCHIVED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
@@ -132,6 +132,17 @@ export class PgStore implements Store {
     return toConv(row);
   }
 
+  async unanswered(before: Date, limit = 25) {
+    const c = conversations;
+    const rows = await this.db
+      .select()
+      .from(c)
+      .where(and(eq(c.status, "active"), eq(c.mode, "bot"), lte(c.lastCustomerAt, before), or(isNull(c.lastMessageAt), gt(c.lastCustomerAt, c.lastMessageAt))))
+      .orderBy(asc(c.lastCustomerAt))
+      .limit(limit);
+    return rows.map(toConv);
+  }
+
   async dueReminders(now: Date, limit = 50) {
     const rows = await this.db
       .select()
@@ -207,6 +218,19 @@ export class PgStore implements Store {
   async listCalls(conversationId: string) {
     const rows = await this.db.select().from(calls).where(eq(calls.conversationId, conversationId)).orderBy(desc(calls.createdAt));
     return rows.map(toCall);
+  }
+
+  async listBrands() {
+    return this.db.select({ name: brands.name, config: brands.config, updatedAt: brands.updatedAt, updatedBy: brands.updatedBy }).from(brands);
+  }
+  async saveBrand(name: string, config: Record<string, unknown>, by: string) {
+    const v = { config, updatedAt: new Date(), updatedBy: by };
+    const [r] = await this.db.insert(brands).values({ name, ...v }).onConflictDoUpdate({ target: brands.name, set: v })
+      .returning({ name: brands.name, config: brands.config, updatedAt: brands.updatedAt, updatedBy: brands.updatedBy });
+    return r!;
+  }
+  async brandNames() {
+    return (await this.db.selectDistinct({ brand: conversations.brand }).from(conversations)).map((r) => r.brand);
   }
 
   async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {

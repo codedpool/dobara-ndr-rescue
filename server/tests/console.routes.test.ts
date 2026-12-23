@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
+import { BrandBook } from "../src/agent/brand.js";
 import { Orchestrator } from "../src/agent/orchestrator.js";
 import { fastConfirm, heuristicUnderstand } from "../src/agent/understand.js";
 import { computeMetrics } from "../src/console/metrics.js";
@@ -34,10 +35,11 @@ async function setup(password: string | undefined = "s3cret") {
     understanding: fastConfirm(text, state) ?? heuristicUnderstand(text, { now: o.now ?? clock }), usage: null, source: "rule" as const,
   })) as never;
   const events = new ConversationEvents();
-  const orch = new Orchestrator({ store, tmsFor: () => client, now: () => clock, understand, events });
+  const brands = new BrandBook(store);
+  const orch = new Orchestrator({ store, tmsFor: () => client, now: () => clock, understand, events, brands });
   const app = await buildApp({
     orch, store, tmsFor: () => client, evalHooks: false,
-    console: { events, signer: new Signer("test-secret"), password, llmBudgetUsd: 3, cost: { usdInr: 85, msgCostInr: 0.12, gstRate: 0.18 } },
+    console: { brands, events, signer: new Signer("test-secret"), password, llmBudgetUsd: 3, cost: { usdInr: 85, msgCostInr: 0.12, gstRate: 0.18 } },
   });
   return { app, store, orch, events };
 }
@@ -203,5 +205,61 @@ describe("live updates", () => {
     expect(got).toContain("event: conversation");
     ctrl.abort();
     await app.close();
+  });
+});
+
+describe("brand rules and pincodes from the desk", () => {
+  it("saves a brand's rules, and the very next conversation follows them", async () => {
+    const { app, orch } = await setup();
+    const cookie = await login(app);
+    const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers: { cookie }, payload });
+    await orch.start(ndr("AWB0001"), "k", { source: "eval", enforceWindow: false });
+    const list = (await app.inject({ method: "GET", url: "/api/console/brands", headers: { cookie } })).json().items;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ name: "Wakefit", updatedBy: null, policy: { tone: "standard", calls: true } });
+
+    const rules = { tone: "formal", languages: ["en"], actions: { address: true, prepaid: false, rto: true }, calls: false };
+    const seen = (await post("/api/console/brands/preview", { brand: "Wakefit", policy: rules, lang: "hi" })).json();
+    expect(seen.allowed).toBe(false); // Hindi is off, so the preview shows what a Hindi speaker would get
+    expect(seen.messages[0].text).toMatch(/^Dear Kavya/);
+    expect(seen.messages[0].text).not.toMatch(/online/);
+
+    const saved = await post("/api/console/brands", { brand: "Wakefit", policy: rules });
+    expect(saved.json().items[0]).toMatchObject({ updatedBy: "Asha", policy: rules });
+    const next = await orch.start(ndr("AWB0002", { reason_code: "COD_NOT_READY", customer: { name: "Ravi K", phone: "9000000001", preferred_language: "hi" } } as never), "k", { source: "eval", enforceWindow: false });
+    expect(next.messages[0]).toMatch(/^Dear Ravi/);
+    expect(next.messages[0]).not.toMatch(/online/);
+  });
+
+  it("refuses rules that leave no language, an unknown brand, and anyone not signed in", async () => {
+    const { app, orch } = await setup();
+    const cookie = await login(app);
+    await orch.start(ndr("AWB0003"), "k", { source: "eval", enforceWindow: false });
+    const bad = await app.inject({ method: "POST", url: "/api/console/brands", headers: { cookie }, payload: { brand: "Wakefit", policy: { languages: [] } } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().message).toMatch(/at least one language/);
+    expect((await app.inject({ method: "POST", url: "/api/console/brands", headers: { cookie }, payload: { brand: "Nobody", policy: {} } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/api/console/brands" })).statusCode).toBe(401);
+  });
+
+  it("an address NDR for a brand that keeps addresses to itself goes to the desk with one message sent", async () => {
+    const { app, orch } = await setup();
+    const cookie = await login(app);
+    await orch.start(ndr("AWB0004"), "k", { source: "eval", enforceWindow: false });
+    await app.inject({ method: "POST", url: "/api/console/brands", headers: { cookie }, payload: { brand: "Wakefit", policy: { actions: { address: false } } } });
+    const r = await orch.start(ndr("AWB0005", { reason_code: "ADDRESS_ISSUE" } as never), "k", { source: "eval", enforceWindow: false });
+    expect(r.messages[0]).toMatch(/support team will contact you/);
+    expect(r.conversation).toMatchObject({ status: "handed_off", needsHuman: true, reminderDueAt: null });
+  });
+
+  it("tells the desk whether the courier delivers to a pincode, and asks the TMS once", async () => {
+    const { app, orch } = await setup();
+    const cookie = await login(app);
+    tms.unserviceable.add("799999");
+    const { conversation } = await orch.start(ndr("AWB0006"), "k", { source: "eval", enforceWindow: false });
+    const ask = (pin: string) => app.inject({ method: "GET", url: `/api/console/conversations/${conversation.id}/pincode/${pin}`, headers: { cookie } });
+    expect((await ask("400013")).json()).toMatchObject({ pincode: "400013", valid: true, serviceable: true });
+    expect((await ask("799999")).json()).toMatchObject({ valid: true, serviceable: false });
+    expect((await ask("12")).statusCode).toBe(400);
   });
 });

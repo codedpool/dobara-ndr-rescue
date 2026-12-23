@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Logo, Wordmark } from "../components/brand";
 import { PhoneIcon } from "../components/call";
+import { PincodeCheck } from "../components/pincode";
 import { Bubble, dayChip, SendIcon } from "../components/chat";
 import { api, ApiError, type ConversationDetail, type ConversationSummary } from "../lib/api";
 import { useLive, useThrottled } from "../lib/live";
@@ -8,6 +9,7 @@ import { Link } from "../lib/router";
 import { ACTION, ago, callEnd, clock, day, eventText, label, LANGUAGE, OUTCOME, REASON, rupees, SLOT, SOURCE, STATUS, talkTime } from "../lib/words";
 import { Backdrop } from "../scene/Backdrop";
 import { Dog } from "../scene/cast";
+import { BrandsPage } from "./Brands";
 import { MetricsPage } from "./Metrics";
 
 // ---- shell -----------------------------------------------------------------------
@@ -29,6 +31,7 @@ export function ConsoleApp({ path }: { path: string }) {
   if (me === null) return <Login onIn={setMe} />;
 
   const onMetrics = path.startsWith("/console/metrics");
+  const onBrands = path.startsWith("/console/brands");
   const selected = /^\/console\/c\/([0-9a-f-]{36})/i.exec(path)?.[1] ?? null;
 
   const logout = async () => {
@@ -41,15 +44,16 @@ export function ConsoleApp({ path }: { path: string }) {
       <header className="topbar">
         <Link className="wordmark" href="/console"><Logo size={26} ground="transparent" /><span className="wm-text">Dobara</span></Link>
         <nav className="tabs" aria-label="Console">
-          <Link className="tab" href="/console" aria-current={!onMetrics ? "page" : undefined}>Conversations</Link>
+          <Link className="tab" href="/console" aria-current={!onMetrics && !onBrands ? "page" : undefined}>Conversations</Link>
           <Link className="tab" href="/console/metrics" aria-current={onMetrics ? "page" : undefined}>Metrics</Link>
+          <Link className="tab" href="/console/brands" aria-current={onBrands ? "page" : undefined}>Brands</Link>
         </nav>
         <div className="me">
           <span className="me-name" title={`Signed in as ${me}`}><span className="me-initial" aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>{me}</span>
           <button className="btn btn-onink" onClick={logout}>Sign out</button>
         </div>
       </header>
-      {onMetrics ? <MetricsPage /> : <Desk me={me} selected={selected} tick={tick} />}
+      {onMetrics ? <MetricsPage /> : onBrands ? <BrandsPage /> : <Desk me={me} selected={selected} tick={tick} />}
     </div>
   );
 }
@@ -495,7 +499,7 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
         <section className="section">
           <h2>Fix it yourself</h2>
           {mine ? (
-            <ActionForm onAction={(a) => run(() => post("actions", a), "Saved in the TMS")} onResolve={(b) => run(() => post("resolve", b), "Marked done")} />
+            <ActionForm conversationId={id} onAction={(a) => run(() => post("actions", a), "Saved in the TMS")} onResolve={(b) => run(() => post("resolve", b), "Marked done")} />
           ) : (
             <p className="hint">Take over first. Changes go to the TMS through the same checks the agent uses: no Sundays, the pincode must be serviceable, nothing after a return is confirmed.</p>
           )}
@@ -612,7 +616,7 @@ function Docket({ d, phone, onReveal }: { d: ConversationDetail; phone: string |
         <Box label="Brand">{c.brand}</Box>
         <Box label="Cash to collect"><span className="docket-cod">{rupees(c.codAmount)}</span></Box>
         <Box label="Consignee" wide>{c.customerName}</Box>
-        <Box label="Address on file" wide>{c.addressOnFile.line1}, {c.addressOnFile.city} {c.addressOnFile.pincode}</Box>
+        <Box label="Address on file" wide>{c.addressOnFile.line1}, {c.addressOnFile.city} {c.addressOnFile.pincode}<PincodeCheck conversationId={c.id} pincode={c.addressOnFile.pincode} /></Box>
         <Box label="Phone" wide>
           {phone ?? c.phone}
           {!phone && <button type="button" className="link-btn" onClick={onReveal}>Show number (logged)</button>}
@@ -725,7 +729,7 @@ function tomorrowIst(): string {
   return t.toISOString().slice(0, 10);
 }
 
-function ActionForm({ onAction, onResolve }: { onAction: (a: Record<string, unknown>) => Promise<void>; onResolve: (b: { status: string; note: string }) => Promise<void> }) {
+function ActionForm({ conversationId, onAction, onResolve }: { conversationId: string; onAction: (a: Record<string, unknown>) => Promise<void>; onResolve: (b: { status: string; note: string }) => Promise<void> }) {
   const [act, setAct] = useState<Act>("reattempt");
   const [date, setDate] = useState(tomorrowIst);
   const [slot, setSlot] = useState("morning");
@@ -773,7 +777,7 @@ function ActionForm({ onAction, onResolve }: { onAction: (a: Record<string, unkn
             <label className="field"><span>Landmark</span><input className="input" value={landmark} onChange={(e) => setLandmark(e.target.value)} required maxLength={200} /></label>
             <label className="field"><span>Pincode</span><input className="input" value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" required pattern="[1-9][0-9]{5}" title="6 digits" /></label>
           </div>
-          <p className="hint">The pincode is checked with the TMS before anything is saved.</p>
+          {pincode.length === 6 ? <PincodeCheck conversationId={conversationId} pincode={pincode} /> : <p className="hint">The pincode is checked with the TMS as you type it, and again when you save.</p>}
         </>
       )}
       {act === "prepaid" && <p className="hint">The TMS sends the customer a payment link. Do this only when the customer has agreed.</p>}

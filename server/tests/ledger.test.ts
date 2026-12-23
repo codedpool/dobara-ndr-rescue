@@ -98,6 +98,15 @@ describe("WriteLedger", () => {
     expect(tms.shipment("AWB0007").next_attempt).toEqual({ date: "2026-12-22", slot: "morning" });
   });
 
+  it("says so when it moves a booking somebody already made", async () => {
+    const { store, ledger, conv } = setup();
+    await client().reattempt("AWB0030", { date: "2026-12-22", slot: "morning" }, "someone-else"); // booked outside this system
+    await ledger.submit({ conversationId: conv, awb: "AWB0030", tms: client(), req: reattempt("2026-12-23", "evening"), decision: 1 });
+    const moved = (await store.listTimeline("AWB0030")).find((e) => e.type === "tms_booking_moved");
+    expect(moved?.detail).toMatchObject({ from: { date: "2026-12-22", slot: "morning" }, to: { date: "2026-12-23", slot: "evening" } });
+    expect(tms.shipment("AWB0030").next_attempt).toEqual({ date: "2026-12-23", slot: "evening" });
+  });
+
   it("a definite rejection is recorded and reported", async () => {
     const { store, ledger, conv } = setup();
     const r = await ledger.submit({ conversationId: conv, awb: "AWB0008", tms: client(), req: { action: "reattempt", date: "2026-12-22", slot: "night" as never }, decision: 1 });

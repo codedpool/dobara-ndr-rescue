@@ -60,6 +60,8 @@ const schema = z.object({
   // background workers: NDR polling, reminders, reconciliation
   WORKERS: flag(true),
   POLL_ENABLED: flag(true),
+  /** Longer than any turn can take (TURN_BUDGET_MS), so only turns cut off by a restart are picked up again. */
+  RECOVER_AFTER_SEC: z.coerce.number().default(45),
   // how many new NDRs one poll may take in, so a 2,000-row backlog does not become 2,000 chats at once
   POLL_MAX_NEW_PER_CYCLE: z.coerce.number().default(20),
 });

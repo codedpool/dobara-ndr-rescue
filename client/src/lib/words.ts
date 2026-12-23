@@ -96,6 +96,7 @@ export function eventText(type: string, d: Record<string, unknown>): string {
     case "contact_deferred": return "Held for quiet hours (9 pm to 7 am)";
     case "contact_skipped": return `Not contacted${d.why ? `: ${String(d.why)}` : ""}`;
     case "customer_message": return `Customer replied${d.intent ? ` (read as ${String(d.intent).replace(/_/g, " ")})` : ""}`;
+    case "turn_resumed": return "Picked up where it was cut off by a restart";
     case "reminder_sent": return "Reminder sent";
     case "handed_to_ops": return `Handed to ops${d.reason ? `: ${String(d.reason)}` : ""}`;
     case "human_takeover": return `${String(d.agent ?? "Someone")} took over`;
@@ -111,9 +112,14 @@ export function eventText(type: string, d: Record<string, unknown>): string {
     case "call_declined": return "Customer declined the call";
     case "call_ended": return `Call ended${typeof d.seconds === "number" ? ` after ${talkTime(d.seconds)}` : ""}${d.reason ? `: ${callEnd(String(d.reason))}` : ""}`;
     case "message_ignored": return `Message not answered${d.why ? `: ${String(d.why)}` : ""}`;
+    case "pincode_checked": return `Pincode ${String(d.pincode)}: ${d.valid === false ? "does not exist" : d.serviceable ? "courier delivers there" : "courier does not deliver there"}`;
     case "pincode_unverified": return "Pincode could not be checked with the TMS";
     case "phone_revealed": return `${String(d.agent ?? "Someone")} viewed the phone number`;
     case "chat_link_issued": return `${String(d.agent ?? "Someone")} opened the customer chat`;
+    case "tms_booking_moved": {
+      const from = d.from as { date?: string; slot?: string } | undefined;
+      return `Already booked for ${from?.date ? day(`${from.date}T12:00:00+05:30`) : "another day"}, ${label(SLOT, from?.slot).toLowerCase()}. Moving it`;
+    }
     case "tms_write_started": return `${act}: sending to TMS`;
     case "tms_write_applied": return `${act}: TMS confirmed`;
     case "tms_write_reused": return `${act}: already done, not sent again`;

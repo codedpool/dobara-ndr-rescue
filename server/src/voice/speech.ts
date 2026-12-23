@@ -70,7 +70,7 @@ function speakDates(text: string, lang: Lang): string {
 
 /** `quoteCodes`: Rumik reads digits in double quotes one by one. */
 export function toSpoken(text: string, lang: Lang, opts: { quoteCodes?: boolean } = {}): string {
-  let t = text.replace(/\n+/g, " ");
+  let t = text.replace(/\n+/g, " ").replace(/\s*\p{Extended_Pictographic}\uFE0F?/gu, "");
   t = t.replace(/(Reply STOP to opt out\.|Band karne ke liye STOP likhein\.|बंद करने के लिए STOP लिखें।|நிறுத்த STOP என்று அனுப்புங்கள்\.)/g, "");
   t = t.replace(/[^.!?।:]*:\s*https?:\/\/\S+/g, ` ${LINK_SPOKEN[lang]}`).replace(/https?:\/\/\S+/g, "");
   t = t.replace(/\s*\((yes\/no|haan\/nahi|हाँ\/नहीं|ஆம்\/இல்லை)\)/g, "");

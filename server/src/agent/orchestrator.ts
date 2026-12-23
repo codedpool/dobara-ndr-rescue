@@ -9,11 +9,13 @@ import type { NdrEvent, ReasonCode } from "../tms/types.js";
 import type { ConversationEvents } from "../lib/events.js";
 import type { Slot } from "../tms/types.js";
 import { classify, istNow, slotHasPassed } from "./dates.js";
-import { buildOpener, initialState, openerLangs, reminderText, step, type NdrContext } from "./dialogue.js";
+import { PincodeDirectory, type PincodeAnswer } from "../tms/pincodes.js";
+import { DEFAULT_POLICY, fitLang, type BrandPolicy } from "./brand.js";
+import { buildOpener, deskOnly, initialState, openerLangs, reminderText, settled, step, type NdrContext } from "./dialogue.js";
 import { render, type Lang } from "./i18n.js";
 import { isOptOut, promisesMoney } from "./safety.js";
 import { addLlmSpend, understand as realUnderstand } from "./understand.js";
-import type { Ctx, DialogueState, Outcome, Understanding, WriteRequest } from "./types.js";
+import type { Ctx, DialogueState, Outcome, Pending, Understanding, WriteRequest } from "./types.js";
 import { inSendWindow, nextWindowOpen, type SendWindow } from "./window.js";
 
 export type OrchestratorErrorCode = "not_found" | "conflict" | "forbidden" | "rejected";
@@ -32,8 +34,9 @@ export interface OrchestratorDeps {
   understand?: typeof realUnderstand;
   reminderDelayMin?: number;
   window?: SendWindow;
-  /** Which actions a brand allows the agent to take. Default: all. */
-  allowedFor?(brand: string): Ctx["allowed"];
+  /** What a brand lets the agent say and do. Unset: the defaults for every brand. */
+  brands?: { policyFor(brand: string): BrandPolicy };
+  pincodes?: PincodeDirectory;
   phoneSalt?: string;
   /** Time budget for one customer message, in ms. Default 25 s. */
   turnBudgetMs?: number;
@@ -90,6 +93,7 @@ export class Orchestrator {
   private readonly win: SendWindow;
   private readonly reminderMs: number;
   private readonly understandFn: typeof realUnderstand;
+  private readonly pincodes: PincodeDirectory;
 
   constructor(private readonly deps: OrchestratorDeps) {
     this.store = deps.store;
@@ -98,6 +102,17 @@ export class Orchestrator {
     this.win = deps.window ?? { start: "07:00", end: "21:00" };
     this.reminderMs = (deps.reminderDelayMin ?? 120) * 60_000;
     this.understandFn = deps.understand ?? realUnderstand;
+    this.pincodes = deps.pincodes ?? new PincodeDirectory();
+  }
+
+  policyFor(brand: string): BrandPolicy {
+    return this.deps.brands?.policyFor(brand) ?? DEFAULT_POLICY;
+  }
+
+  /** Does the courier deliver to this pincode? Asked with the TMS account the conversation came from. */
+  async pincode(conversationId: string, pincode: string): Promise<PincodeAnswer> {
+    const conv = await this.mustGet(conversationId);
+    return this.pincodes.lookup(keyHash(conv.tmsApiKey), this.deps.tmsFor(conv.tmsApiKey).withDeadline(Date.now() + 12_000), pincode, Priority.reconcile);
   }
 
   hashPhone(phone: string): string {
@@ -151,9 +166,20 @@ export class Orchestrator {
   }
 
   private async sendOpener(conv: ConversationRecord, ctx: NdrContext, now: Date): Promise<TurnResult> {
-    const text = buildOpener(ctx, now);
+    const policy = this.policyFor(ctx.brand);
+    const text = buildOpener(ctx, now, policy);
     await this.store.addMessage({ conversationId: conv.id, role: "agent", text, meta: { kind: "opener" } });
     await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "contact_made", detail: { slaMinutes: Math.round((now.getTime() - conv.startedAt.getTime()) / 60_000) } });
+    // the brand keeps address changes with its own people: the customer knows, now the desk takes over
+    if (deskOnly(ctx.reason, policy)) {
+      const reason = "address change not allowed for this brand";
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "handed_to_ops", detail: { reason } });
+      const handed = await this.store.updateConversation(conv.id, {
+        firstContactAt: now, lastMessageAt: now, reminderDueAt: null, status: "handed_off", outcome: "handed_off", needsHuman: true, needsHumanReason: reason,
+        state: { ...conv.state, stage: "handed_off", outcome: "handed_off" },
+      });
+      return { conversation: handed, messages: [text] };
+    }
     const updated = await this.store.updateConversation(conv.id, {
       firstContactAt: now, lastMessageAt: now, reminderDueAt: this.nextReminder(now, conv.source), reminderSent: false,
     });
@@ -181,59 +207,133 @@ export class Orchestrator {
   }
 
   private handleMessageLocked(conversationId: string, rawText: string, opts: { channel?: "voice" }): Promise<TurnResult> {
+    return this.store.withLock(conversationId, async () => this.turn(await this.mustGet(conversationId), rawText, opts));
+  }
+
+  /** One customer message, answered. `again`: it is already in the transcript, but the process died before replying. */
+  private async turn(conv: ConversationRecord, rawText: string, opts: { channel?: "voice"; again?: boolean }): Promise<TurnResult> {
     const via = opts.channel ? { channel: opts.channel } : {};
-    return this.store.withLock(conversationId, async () => {
-      const conv = await this.mustGet(conversationId);
-      const text = rawText.replace(/\u0000/g, "").trim().slice(0, MAX_TEXT);
-      // silence is not a message: treat it as "the customer did not answer"
-      if (!text) return this.tickLocked(conv, true);
+    const text = rawText.replace(/\u0000/g, "").trim().slice(0, MAX_TEXT);
+    // silence is not a message: treat it as "the customer did not answer"
+    if (!text) return this.tickLocked(conv, true);
 
-      const now = this.clock();
-      await this.store.addMessage({ conversationId: conv.id, role: "customer", text, meta: via });
-      let cur = await this.store.updateConversation(conv.id, { lastCustomerAt: now });
-      const stop = isOptOut(text);
+    const now = this.clock();
+    if (!opts.again) await this.store.addMessage({ conversationId: conv.id, role: "customer", text, meta: via });
+    let cur = await this.store.updateConversation(conv.id, { lastCustomerAt: now });
+    const stop = isOptOut(text);
+    // a STOP cut short after we noted it here but before the TMS had it still has to be finished
+    const unfinishedStop = stop && opts.again && cur.status !== "opted_out";
 
-      // after STOP the customer is never messaged again, whatever they send
-      if (cur.status === "opted_out" || (await this.isSuppressed(cur))) {
-        await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "message_ignored", detail: { why: "customer opted out" } });
-        return { conversation: cur, messages: [] };
+    // after STOP the customer is never messaged again, whatever they send
+    if (cur.status === "opted_out" || (!unfinishedStop && (await this.isSuppressed(cur)))) {
+      await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "message_ignored", detail: { why: "customer opted out" } });
+      return { conversation: cur, messages: [] };
+    }
+
+    // a person is handling this one: the bot stays quiet (STOP is still honoured below)
+    if (cur.mode === "human" && !stop) {
+      if (cur.leaseUntil && cur.leaseUntil > now) return { conversation: await this.store.updateConversation(cur.id, { needsHuman: true }), messages: [] };
+      cur = await this.store.updateConversation(cur.id, { mode: "bot", humanOwner: null, leaseUntil: null });
+      await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "human_lease_expired", detail: {} });
+    }
+
+    // wall-clock deadlines (the injectable clock is for calendar logic, not for timeouts)
+    const startedMs = Date.now();
+    const budget = this.deps.turnBudgetMs ?? 25_000;
+    const turnDeadline = startedMs + budget;
+    const llmDeadline = startedMs + budget * (this.deps.llmShare ?? 0.5);
+
+    const { understanding: read, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline, names: [cur.customerName] });
+    const understanding = opts.channel === "voice" ? pinLanguage(read, cur.state.lang) : read;
+    if (usage) await this.store.recordLlmCall({ conversationId: cur.id, purpose: "understand", ...usage });
+
+    // logged before acting on it, so the trail reads in the order things happened
+    await this.store.addTimeline({
+      awb: cur.awb, conversationId: cur.id, type: "customer_message",
+      detail: { intent: understanding.intent, language: understanding.language, source, stage: cur.state.stage, ...via },
+    });
+
+    const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));
+    if (Date.now() > turnDeadline) logger.warn({ conversationId: cur.id, ms: Date.now() - startedMs }, "turn ran past its budget");
+    const st = result.state;
+    const safe = this.screen(result.replies, st.lang ?? "en");
+    const handoff = result.handoff ?? (safe.tripped ? { reason: "reply blocked by the safety check" } : undefined);
+    const replies = safe.texts;
+
+    for (const t of replies) await this.store.addMessage({ conversationId: cur.id, role: "agent", text: t, meta: { intent: understanding.intent, source, ...via } });
+    if (handoff) await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "handed_to_ops", detail: { reason: handoff.reason } });
+
+    const updated = await this.store.updateConversation(cur.id, this.patchFrom(cur, st, now, handoff?.reason, replies.length > 0));
+    return { conversation: updated, messages: replies };
+  }
+
+  private retried = new Map<string, number>();
+
+  /**
+   * Answer customers whose message was cut off by a crash or a restart. Replaying a "yes" is safe: the decision number
+   * is the same, so the write carries the same idempotency key, and the ledger looks at the shipment before sending.
+   */
+  async recoverUnanswered(olderThanMs = 45_000, limit = 25): Promise<number> {
+    let n = 0;
+    for (const { id } of await this.store.unanswered(new Date(this.clock().getTime() - olderThanMs), limit)) {
+      const tries = (this.retried.get(id) ?? 0) + 1;
+      this.retried.set(id, tries);
+      try {
+        const r = await this.store.withLock(id, async () => {
+          let conv = await this.mustGet(id);
+          const owed = () => conv.status === "active" && conv.mode === "bot" && conv.lastCustomerAt && (!conv.lastMessageAt || conv.lastCustomerAt > conv.lastMessageAt);
+          if (!owed()) return null; // it was only slow, and has been answered while we waited for the lock
+          if (tries > 3) {
+            const reason = "the agent could not answer the last message";
+            await this.store.addTimeline({ awb: conv.awb, conversationId: id, type: "handed_to_ops", detail: { reason } });
+            conv = await this.store.updateConversation(id, { status: "handed_off", outcome: "handed_off", needsHuman: true, needsHumanReason: reason, reminderDueAt: null, state: { ...conv.state, stage: "handed_off", outcome: "handed_off" } });
+            return { conversation: conv, messages: [] };
+          }
+          const all = await this.store.listMessages(id);
+          const since = all.slice(all.findLastIndex((m) => m.role !== "customer") + 1);
+          await this.store.addTimeline({ awb: conv.awb, conversationId: id, type: "turn_resumed", detail: {} });
+          let last: TurnResult = { conversation: conv, messages: [] };
+          for (const m of since) {
+            last = await this.turn(conv, m.text, { again: true, ...(m.meta.channel === "voice" ? { channel: "voice" as const } : {}) });
+            conv = last.conversation;
+          }
+          return last;
+        });
+        if (!r) continue;
+        this.announce(r);
+        n++;
+        if (r.messages.length) this.retried.delete(id);
+      } catch (err) {
+        logger.warn({ err, conversationId: id, tries }, "could not resume a conversation");
       }
+    }
+    if (this.retried.size > 1000) this.retried.clear();
+    return n;
+  }
 
-      // a person is handling this one: the bot stays quiet (STOP is still honoured below)
-      if (cur.mode === "human" && !stop) {
-        if (cur.leaseUntil && cur.leaseUntil > now) return { conversation: await this.store.updateConversation(cur.id, { needsHuman: true }), messages: [] };
-        cur = await this.store.updateConversation(cur.id, { mode: "bot", humanOwner: null, leaseUntil: null });
-        await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "human_lease_expired", detail: {} });
-      }
-
-      // wall-clock deadlines (the injectable clock is for calendar logic, not for timeouts)
-      const startedMs = Date.now();
-      const budget = this.deps.turnBudgetMs ?? 25_000;
-      const turnDeadline = startedMs + budget;
-      const llmDeadline = startedMs + budget * (this.deps.llmShare ?? 0.5);
-
-      const { understanding: read, usage, source } = await this.understandFn(text, cur.state, { now, conversationId: cur.id, deadline: llmDeadline, names: [cur.customerName] });
-      const understanding = opts.channel === "voice" ? pinLanguage(read, cur.state.lang) : read;
-      if (usage) await this.store.recordLlmCall({ conversationId: cur.id, purpose: "understand", ...usage });
-
-      // logged before acting on it, so the trail reads in the order things happened
-      await this.store.addTimeline({
-        awb: cur.awb, conversationId: cur.id, type: "customer_message",
-        detail: { intent: understanding.intent, language: understanding.language, source, stage: cur.state.stage, ...via },
+  /** Settle writes whose answer never came, and put right the conversations that gave up waiting for them. */
+  reconcile(): Promise<number> {
+    return this.ledger.reconcile(this.deps.tmsFor, async (cid) => (cid ? (await this.store.getConversation(cid))?.tmsApiKey ?? null : null), async (w, req, s) => {
+      if (!w.conversationId || req.action === "opt_out") return;
+      const r = await this.store.withLock(w.conversationId, async () => {
+        const conv = await this.mustGet(w.conversationId!);
+        // only where the agent said "support will finish this" because of a failed write, and nobody has stepped in
+        if (conv.status !== "handed_off" || conv.mode !== "bot" || !conv.needsHumanReason?.startsWith("write failed")) return null;
+        const pending: Pending = req.action === "reattempt" ? { kind: "reattempt", date: req.date, slot: req.slot }
+          : req.action === "address" ? { kind: "address", line1: req.line1, landmark: req.landmark, city: req.city, pincode: req.pincode }
+          : req.action === "prepaid" ? { kind: "prepaid" } : { kind: "rto", reason: req.reason };
+        const now = this.clock();
+        const res = settled(conv.state, pending, conv.state.lang ?? "en", this.policyFor(conv.brand), (s as { payment_link?: string | null }).payment_link ?? undefined);
+        // good news can wait for the morning; the desk sees it straight away
+        const tell = conv.source !== "poller" || inSendWindow(now, this.win);
+        const messages = tell ? this.screen(res.replies, conv.state.lang ?? "en").texts : [];
+        for (const text of messages) await this.store.addMessage({ conversationId: conv.id, role: "agent", text, meta: { kind: "late_confirm" } });
+        const conversation = await this.store.updateConversation(conv.id, {
+          state: res.state, status: "resolved", outcome: res.state.outcome, resolvedAt: now, needsHuman: false, needsHumanReason: null, ...(messages.length ? { lastMessageAt: now } : {}),
+        });
+        return { conversation, messages };
       });
-
-      const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));
-      if (Date.now() > turnDeadline) logger.warn({ conversationId: cur.id, ms: Date.now() - startedMs }, "turn ran past its budget");
-      const st = result.state;
-      const safe = this.screen(result.replies, st.lang ?? "en");
-      const handoff = result.handoff ?? (safe.tripped ? { reason: "reply blocked by the safety check" } : undefined);
-      const replies = safe.texts;
-
-      for (const t of replies) await this.store.addMessage({ conversationId: cur.id, role: "agent", text: t, meta: { intent: understanding.intent, source, ...via } });
-      if (handoff) await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "handed_to_ops", detail: { reason: handoff.reason } });
-
-      const updated = await this.store.updateConversation(cur.id, this.patchFrom(cur, st, now, handoff?.reason, replies.length > 0));
-      return { conversation: updated, messages: replies };
+      if (r) this.announce(r);
     });
   }
 
@@ -262,10 +362,11 @@ export class Orchestrator {
     const tms = this.deps.tmsFor(conv.tmsApiKey).withDeadline(deadline);
     return {
       now,
-      allowed: this.deps.allowedFor?.(conv.brand),
+      policy: this.policyFor(conv.brand),
       checkPincode: async (p) => {
         try {
-          const i = await tms.getPincode(p, Priority.chat);
+          const i = await this.pincodes.lookup(keyHash(conv.tmsApiKey), tms, p);
+          await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "pincode_checked", detail: { pincode: p, valid: i.valid, serviceable: i.serviceable } });
           return { valid: i.valid, serviceable: i.serviceable };
         } catch (err) {
           // cannot reach the TMS: accept a well-formed pincode; the address write itself is validated by the TMS
@@ -329,7 +430,7 @@ export class Orchestrator {
     if (!conv.firstContactAt) return this.sendOpener(conv, this.ndrContextOf(conv), now);
 
     if (!conv.reminderSent) {
-      const text = reminderText(conv.state, now);
+      const text = reminderText(conv.state, now, this.policyFor(conv.brand));
       const safe = this.screen([text], conv.state.lang ?? "en");
       await this.store.addMessage({ conversationId: conv.id, role: "agent", text: safe.texts[0]!, meta: { kind: "reminder" } });
       await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "reminder_sent", detail: {} });
@@ -377,7 +478,7 @@ export class Orchestrator {
 
   /** The grader's hooks measure the chat: those conversations are never called on our own initiative. */
   private canCall(c: ConversationRecord): boolean {
-    return !!this.deps.voice && c.source !== "eval";
+    return !!this.deps.voice && c.source !== "eval" && this.policyFor(c.brand).calls;
   }
 
   private async ring(conv: ConversationRecord, trigger: CallTrigger, requestedBy: string | null, now: Date): Promise<{ conversation: ConversationRecord; call: CallRecord }> {
@@ -397,6 +498,7 @@ export class Orchestrator {
       const now = this.clock();
       if (!this.deps.voice) throw new OrchestratorError("rejected", "voice calls are switched off");
       if (conv.status === "opted_out" || (await this.isSuppressed(conv))) throw new OrchestratorError("forbidden", "the customer opted out; they cannot be called");
+      if (!this.policyFor(conv.brand).calls) throw new OrchestratorError("rejected", `${conv.brand} has voice calls switched off`);
       if (conv.status !== "active" && conv.status !== "no_reply") throw new OrchestratorError("rejected", "there is nothing left for the agent to settle on a call");
       const held = conv.mode === "human" && conv.leaseUntil && conv.leaseUntil > now;
       if (held && !(by.trigger === "ops" && conv.humanOwner === by.agent)) throw new OrchestratorError("conflict", `${by.trigger === "ops" ? conv.humanOwner : "a person from support"} is handling this conversation`);
@@ -427,7 +529,8 @@ export class Orchestrator {
       const call = await this.store.updateCall(last.id, { status: "in_progress", answeredAt: now });
       await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "call_answered", detail: {} });
       // someone has to speak first: settle on a language now, and keep it for the call
-      const lang = conv.state.lang ?? openerLangs(this.ndrContextOf(conv))[0]!;
+      const policy = this.policyFor(conv.brand);
+      const lang = conv.state.lang ? fitLang(conv.state.lang, policy) : openerLangs(this.ndrContextOf(conv), policy)[0]!;
       const conversation = await this.store.updateConversation(conv.id, { state: { ...conv.state, lang, langLocked: true }, reminderDueAt: new Date(now.getTime() + CALL_LOST_MS) });
       return { call, conversation };
     });
@@ -448,9 +551,10 @@ export class Orchestrator {
   }
 
   /** The customer asked for another language mid-call. */
-  async setLanguage(conversationId: string, lang: Lang): Promise<ConversationRecord> {
+  async setLanguage(conversationId: string, wanted: Lang): Promise<ConversationRecord> {
     return this.store.withLock(conversationId, async () => {
       const conv = await this.mustGet(conversationId);
+      const lang = fitLang(wanted, this.policyFor(conv.brand));
       return this.store.updateConversation(conv.id, { language: lang, script: scriptOf(lang), state: { ...conv.state, lang, langLocked: true } });
     });
   }
@@ -551,7 +655,7 @@ export class Orchestrator {
         const line1 = a.line1.trim(), landmark = a.landmark.trim(), pincode = a.pincode.trim();
         if (!line1 || !landmark) throw new OrchestratorError("rejected", "house number / line 1 and a landmark are both needed");
         if (!/^[1-9]\d{5}$/.test(pincode)) throw new OrchestratorError("rejected", "the pincode must be 6 digits");
-        const pin = await tms.getPincode(pincode, Priority.chat).catch(() => null);
+        const pin = await this.pincodes.lookup(keyHash(conv.tmsApiKey), tms, pincode).catch(() => null);
         if (pin && !pin.valid) throw new OrchestratorError("rejected", `pincode ${pincode} does not exist`);
         if (pin && !pin.serviceable) throw new OrchestratorError("rejected", `pincode ${pincode} is not serviceable`);
         req = { action: "address", line1, landmark, pincode, city: conv.city };

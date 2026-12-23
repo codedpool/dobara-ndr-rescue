@@ -1,3 +1,4 @@
+import type { BrandPolicy } from "../agent/brand.js";
 import { QUICK_REPLIES } from "../agent/i18n.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -55,13 +56,15 @@ const demoBody = z.object({
 });
 
 /** What the customer sees: their own messages and ours. No internal notes, no phone, no ops names. */
-function publicView(c: ConversationRecord, messages: MessageRecord[], calls: CallRecord[], voice: boolean, now: number) {
+function publicView(c: ConversationRecord, messages: MessageRecord[], calls: CallRecord[], policy: BrandPolicy, voiceOn: boolean, now: number) {
+  const voice = voiceOn && policy.calls;
   const last = calls[0];
   const live = last && ((last.status === "ringing" && last.ringingUntil.getTime() > now) || last.status === "in_progress") ? last : null;
   const open = c.status === "active" && c.mode === "bot";
   return {
     voice: {
       enabled: voice,
+      languages: policy.languages,
       canCall: voice && !live && (open || c.status === "no_reply"),
       call: live ? { status: live.status, trigger: live.trigger, ringingUntil: live.ringingUntil } : null,
     },
@@ -95,7 +98,7 @@ export function registerChatRoutes(app: App, d: ChatDeps): void {
 
   const viewOf = async (c: ConversationRecord) => {
     const [messages, calls] = await Promise.all([d.store.listMessages(c.id), d.store.listCalls(c.id)]);
-    return publicView(c, messages, calls, d.voice ?? false, (d.now ?? Date.now)());
+    return publicView(c, messages, calls, d.orch.policyFor(c.brand), d.voice ?? false, (d.now ?? Date.now)());
   };
   const conversationOf = async (req: FastifyRequest<{ Params: { token: string } }>) => {
     const id = readChatToken(d.signer, req.params.token);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { BrandRecord } from "../agent/brand.js";
 import {
   ARCHIVED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
@@ -98,6 +99,13 @@ export class MemoryStore implements Store {
     Object.assign(c, patch, { updatedAt: new Date() });
     return { ...c };
   }
+  async unanswered(before: Date, limit = 25) {
+    return [...this.convs.values()]
+      .filter((c) => c.status === "active" && c.mode === "bot" && c.lastCustomerAt && c.lastCustomerAt <= before && (!c.lastMessageAt || c.lastCustomerAt > c.lastMessageAt))
+      .slice(0, limit)
+      .map((c) => ({ ...c }));
+  }
+
   async dueReminders(now: Date, limit = 50) {
     return [...this.convs.values()]
       .filter((c) => c.status === "active" && c.mode === "bot" && c.reminderDueAt && c.reminderDueAt <= now)
@@ -152,6 +160,19 @@ export class MemoryStore implements Store {
   }
   async listCalls(conversationId: string) {
     return this.calls.filter((c) => c.conversationId === conversationId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map((c) => ({ ...c }));
+  }
+
+  private brands = new Map<string, BrandRecord>();
+  async listBrands() {
+    return [...this.brands.values()];
+  }
+  async saveBrand(name: string, config: Record<string, unknown>, by: string) {
+    const r: BrandRecord = { name, config: structuredClone(config), updatedAt: new Date(), updatedBy: by };
+    this.brands.set(name, r);
+    return r;
+  }
+  async brandNames() {
+    return [...new Set([...this.convs.values()].map((c) => c.brand))];
   }
 
   async addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }) {

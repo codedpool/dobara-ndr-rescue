@@ -10,6 +10,8 @@ export interface WorkerDeps {
   tmsFor(apiKey: string): TmsClient;
   ingestor: Ingestor | null;
   pollEverySec: number;
+  /** How long a customer message may sit unanswered before we take it that the turn was cut off. */
+  recoverAfterSec: number;
 }
 
 /** Background loops. Each one skips a beat if its previous run is still going, and none can crash the process. */
@@ -46,9 +48,10 @@ export function startWorkers(d: WorkerDeps): { stop(): Promise<void> } {
   every(
     "reconcile",
     120_000,
-    () => d.orch.ledger.reconcile(d.tmsFor, async (cid) => (cid ? (await d.store.getConversation(cid))?.tmsApiKey ?? null : null)),
+    () => d.orch.reconcile(),
     30_000,
   );
+  every("recover", 15_000, () => d.orch.recoverUnanswered(d.recoverAfterSec * 1000), 3_000);
 
   return {
     async stop() {

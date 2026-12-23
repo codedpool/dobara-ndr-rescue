@@ -193,7 +193,7 @@ export function ChatPage({ token }: { token: string }) {
           <IncomingCall brand={c.brand} awb={c.awb} until={view.voice.call.ringingUntil} onAnswer={call.answer} onDecline={() => void act("call/decline")} />
         )}
         {(call.state.phase === "connecting" || call.state.phase === "live") && (
-          <LiveCall brand={c.brand} call={call.state} quick={quick} loudness={call.loudness} onSay={call.say} onLanguage={call.language} onMute={call.mute} onHangup={call.hangup} />
+          <LiveCall languages={view.voice.languages} brand={c.brand} call={call.state} quick={quick} loudness={call.loudness} onSay={call.say} onLanguage={call.language} onMute={call.mute} onHangup={call.hangup} />
         )}
       </div>
     </main>

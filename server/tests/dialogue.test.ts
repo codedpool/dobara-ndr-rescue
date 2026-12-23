@@ -1,3 +1,4 @@
+import { policySchema } from "../src/agent/brand.js";
 import { describe, expect, it } from "vitest";
 import { buildOpener, initialState, openerLangs, step, swapHouseNumber, type NdrContext } from "../src/agent/dialogue.js";
 import { promisesMoney } from "../src/agent/safety.js";
@@ -321,7 +322,7 @@ describe("robustness", () => {
 
   it("brand config can forbid an action", async () => {
     const { ctx, writes } = harness();
-    ctx.allowed = (a) => a !== "prepaid";
+    ctx.policy = policySchema.parse({ actions: { prepaid: false } });
     const s = initialState(ndr({ reason: "COD_NOT_READY", remark: "Customer did not have cash" }));
     const r = await step(s, u({ intent: "prepaid" }), "pay online", ctx);
     expect(r.handoff).toBeDefined();

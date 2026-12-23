@@ -1,3 +1,4 @@
+import type { BrandRecord } from "../agent/brand.js";
 import type { DialogueState } from "../agent/types.js";
 
 export type ConvStatus = "active" | "resolved" | "closed" | "opted_out" | "handed_off" | "no_reply";
@@ -193,6 +194,8 @@ export interface Store {
   listConversations(f?: ConversationFilter): Promise<ConversationRecord[]>;
   updateConversation(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
   dueReminders(now: Date, limit?: number): Promise<ConversationRecord[]>;
+  /** Conversations the agent owes an answer: the customer wrote before `before` and nothing has gone back since. */
+  unanswered(before: Date, limit?: number): Promise<ConversationRecord[]>;
 
   addMessage(m: Pick<MessageRecord, "conversationId" | "role" | "text"> & { meta?: Record<string, unknown> }): Promise<MessageRecord>;
   listMessages(conversationId: string): Promise<MessageRecord[]>;
@@ -208,6 +211,11 @@ export interface Store {
 
   addTimeline(e: { awb: string; conversationId?: string | null; type: string; detail?: Record<string, unknown> }): Promise<void>;
   listTimeline(awb: string): Promise<TimelineRecord[]>;
+
+  listBrands(): Promise<BrandRecord[]>;
+  saveBrand(name: string, config: Record<string, unknown>, by: string): Promise<BrandRecord>;
+  /** Every brand we have had a shipment from. */
+  brandNames(): Promise<string[]>;
 
   /** Insert-or-get by idempotency key. */
   insertWrite(w: Pick<WriteRecord, "conversationId" | "awb" | "action" | "payload" | "idemKey">): Promise<{ row: WriteRecord; created: boolean }>;

@@ -1,4 +1,5 @@
 import type { ReasonCode, Slot } from "../tms/types.js";
+import type { BrandPolicy } from "./brand.js";
 import type { Lang } from "./i18n.js";
 
 export type Intent =
@@ -68,7 +69,8 @@ export interface Ctx {
   now: Date;
   checkPincode(pincode: string): Promise<{ valid: boolean; serviceable: boolean }>;
   execute(req: WriteRequest, state: DialogueState): Promise<WriteResult>;
-  allowed?: (action: "reattempt" | "address" | "prepaid" | "rto") => boolean;
+  /** What the brand lets the agent say and do. Unset: the defaults, everything allowed. */
+  policy?: BrandPolicy;
 }
 
 export interface StepResult {

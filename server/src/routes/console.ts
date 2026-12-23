@@ -1,6 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { OrchestratorError, type HumanAction, type Orchestrator } from "../agent/orchestrator.js";
+import { policySchema, type BrandBook, type BrandPolicy } from "../agent/brand.js";
+import { buildOpener } from "../agent/dialogue.js";
+import { dateLabel, render, SLOT_LABEL, type Lang } from "../agent/i18n.js";
+import { validDates } from "../agent/dates.js";
 import { llmSpend } from "../agent/understand.js";
 import { computeMetrics, type CostModel } from "../console/metrics.js";
 import { readCookie, samePassword, sessionCookie, type Signer } from "../console/session.js";
@@ -20,6 +24,8 @@ export interface ConsoleDeps {
   llmBudgetUsd: number;
   secureCookies?: boolean;
   voice?: boolean;
+  /** Per-brand rules. Unset: the Brands page has nothing to edit. */
+  brands?: BrandBook;
 }
 
 const COOKIE = "ndr_console";
@@ -35,6 +41,26 @@ const actionBody: z.ZodType<HumanAction, z.ZodTypeDef, unknown> = z.discriminate
   z.object({ action: z.literal("rto"), reason: z.string().max(200).default("") }),
 ]);
 const resolveBody = z.object({ status: z.enum(["resolved", "closed"]), note: z.string().max(500).optional() });
+const brandBody = z.object({ brand: z.string().trim().min(1).max(80), policy: policySchema });
+const previewBody = z.object({ brand: z.string().trim().min(1).max(80), policy: policySchema, lang: z.enum(["en", "hinglish", "hi", "ta"]) });
+
+/** The agent's own words under a set of rules, so ops can read them before saving. Built from the real templates. */
+function preview(brand: string, policy: BrandPolicy, lang: Lang, now: Date) {
+  const who = { brand, name: "Kavya", city: "Mumbai", line1: "", pincode: "400013", preferredLanguage: lang };
+  const reply = policy.languages.includes(lang) ? lang : null;
+  const day = validDates(now)[0]!;
+  const open = (reason: "COD_NOT_READY" | "CUSTOMER_REFUSED" | "ADDRESS_ISSUE", remark: string) => buildOpener({ ...who, reason, remark }, now, policy);
+  return {
+    allowed: reply !== null,
+    messages: [
+      { when: "Cash wasn't ready", text: open("COD_NOT_READY", "") },
+      { when: "Refused at the door", text: open("CUSTOMER_REFUSED", "") },
+      { when: "Address problem", text: open("ADDRESS_ISSUE", "landmark missing") },
+      ...(reply ? [{ when: "New slot booked", text: render("reattempt_done", reply, { tone: policy.tone, date: dateLabel(day, reply), slot: SLOT_LABEL[reply].evening }) }] : []),
+    ],
+  };
+}
+
 const listQuery = z.object({
   status: z.string().optional(), brand: z.string().optional(), reason: z.string().optional(), language: z.string().optional(),
   outcome: z.string().optional(), mode: z.string().optional(), source: z.string().optional(), q: z.string().max(64).optional(),
@@ -126,7 +152,7 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
           dialogue: { stage: c.state.stage, pending: c.state.pending, slots: c.state.slots, clarify: c.state.clarify, decisions: c.state.decisions, lang: c.state.lang },
         },
         // the agent may call while there is still something to settle
-        canCall: (d.voice ?? false) && (c.status === "active" || c.status === "no_reply"),
+        canCall: (d.voice ?? false) && d.orch.policyFor(c.brand).calls && (c.status === "active" || c.status === "no_reply"),
         calls: calls.map((k) => ({ id: k.id, trigger: k.trigger, requestedBy: k.requestedBy, status: k.status, at: k.createdAt, answeredAt: k.answeredAt, endedAt: k.endedAt, endReason: k.endReason, turns: k.turns, costInr: k.costInr })),
         messages: messages.map((m) => ({ id: m.id, role: m.role, text: m.text, meta: m.meta, at: m.createdAt })),
         timeline: timeline.map((t) => ({ id: t.id, type: t.type, detail: t.detail, at: t.createdAt, conversationId: t.conversationId })),
@@ -184,6 +210,33 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
     r.post("/conversations/:id/resolve", withConv(async (id, agent, b: { status: "resolved" | "closed"; note?: string }) => ({
       conversation: summary(await d.orch.humanResolve(id, agent, b), undefined),
     }), resolveBody));
+
+    // does the courier deliver there? `:id` picks the TMS account to ask
+    r.get<{ Params: { id: string; pin: string } }>("/conversations/:id/pincode/:pin", async (req, reply) => {
+      const { id, pin } = req.params;
+      if (!/^[1-9]\d{5}$/.test(pin)) return reply.code(400).send({ error: "bad_request", message: "a pincode has 6 digits" });
+      if (!UUID.test(id)) return reply.code(404).send({ error: "not_found", message: "no such conversation" });
+      try {
+        return await d.orch.pincode(id, pin);
+      } catch (err) {
+        if (err instanceof OrchestratorError) return fail(reply, err);
+        return reply.code(503).send({ error: "tms_unavailable", message: "the TMS did not answer" });
+      }
+    });
+
+    r.get("/brands", async () => ({ items: (await d.brands?.list()) ?? [] }));
+    r.post("/brands", async (req, reply) => {
+      const b = brandBody.safeParse(req.body);
+      if (!b.success || !d.brands) return reply.code(400).send({ error: "bad_request", message: b.error?.issues[0]?.message ?? "brand rules cannot be edited here" });
+      if (!(await d.brands.list()).some((x) => x.name === b.data.brand)) return reply.code(404).send({ error: "not_found", message: "no shipments from that brand yet" });
+      await d.brands.save(b.data.brand, b.data.policy, me(req));
+      return { items: await d.brands.list() };
+    });
+    r.post("/brands/preview", async (req, reply) => {
+      const b = previewBody.safeParse(req.body);
+      if (!b.success) return reply.code(400).send({ error: "bad_request", message: b.error.issues[0]?.message ?? "bad request" });
+      return preview(b.data.brand, b.data.policy, b.data.lang, new Date());
+    });
 
     r.get("/metrics", async (req) => {
       const source = (req.query as { source?: string }).source || undefined;

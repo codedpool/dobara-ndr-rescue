@@ -63,6 +63,9 @@ const asResult = (s: Shipment): WriteResult => ({
   payment_link: (s as { payment_link?: string | null }).payment_link ?? null, opted_out: s.opted_out,
 });
 
+/** How long a write whose fate is unknown is looked for on the shipment. */
+const GIVE_UP_MS = 6 * 3_600_000;
+
 export class WriteLedger {
   constructor(private readonly store: Store) {}
 
@@ -108,6 +111,11 @@ export class WriteLedger {
       return { ok: true, result: res, replay: false, verified: true, skipped: true };
     }
 
+    // the shipment already has another slot (an earlier choice, or someone booked it elsewhere). The TMS keeps one
+    // booking per shipment, so this moves it; the trail says so, in case two people were working on it
+    const slot = before?.status === "REATTEMPT_SCHEDULED" ? before.next_attempt : null;
+    if (created && req.action === "reattempt" && slot) await log("tms_booking_moved", { from: { date: slot.date, slot: slot.slot }, to: { date: req.date, slot: req.slot } });
+
     // 3. call, with retries and read-back inside the client
     let attempts = row.attempts;
     const events: TmsEvent[] = [];
@@ -146,7 +154,7 @@ export class WriteLedger {
   }
 
   /** Re-check writes left pending or unknown (for example after a crash) and settle them against the TMS. */
-  async reconcile(tms: (apiKey: string) => TmsClient, keyOf: (conversationId: string | null) => Promise<string | null>): Promise<number> {
+  async reconcile(tms: (apiKey: string) => TmsClient, keyOf: (conversationId: string | null) => Promise<string | null>, onApplied?: (w: WriteRecord, req: WriteRequest, s: Shipment) => Promise<void>): Promise<number> {
     let settled = 0;
     const rows: WriteRecord[] = [...(await this.store.listWrites({ status: "pending" })), ...(await this.store.listWrites({ status: "unknown" }))];
     for (const w of rows) {
@@ -160,6 +168,11 @@ export class WriteLedger {
           await this.store.updateWrite(w.id, { status: "applied", response: asResult(s) as Record<string, unknown>, error: null });
           await this.store.addTimeline({ awb: w.awb, conversationId: w.conversationId, type: "tms_write_reconciled", detail: { action: w.action, result: "applied" } });
           settled++;
+          await onApplied?.(w, req, s);
+        } else if (Date.now() - w.createdAt.getTime() > GIVE_UP_MS) {
+          // hours later and the shipment still does not show it: it never arrived. Stop asking.
+          await this.store.updateWrite(w.id, { status: "rejected", error: "never reached the TMS" });
+          await this.store.addTimeline({ awb: w.awb, conversationId: w.conversationId, type: "tms_write_rejected", detail: { action: w.action, message: "it never reached the TMS" } });
         }
       } catch {
         /* try again next pass */

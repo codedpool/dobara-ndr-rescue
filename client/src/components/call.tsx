@@ -69,8 +69,8 @@ function Clock({ since }: { since: number | null }) {
   return <>{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</>;
 }
 
-export function LiveCall({ brand, call, quick, loudness, onSay, onLanguage, onMute, onHangup }: {
-  brand: string; call: CallState; quick: string[]; loudness: () => number;
+export function LiveCall({ languages, brand, call, quick, loudness, onSay, onLanguage, onMute, onHangup }: {
+  languages: string[]; brand: string; call: CallState; quick: string[]; loudness: () => number;
   onSay: (t: string) => void; onLanguage: (l: CallLang) => void; onMute: (on: boolean) => void; onHangup: () => void;
 }) {
   const [typing, setTyping] = useState(false);
@@ -96,7 +96,7 @@ export function LiveCall({ brand, call, quick, loudness, onSay, onLanguage, onMu
       </div>
       {quick.length > 0 && <div className="call-quick">{quick.map((q) => <button key={q} type="button" onClick={() => onSay(q)}>{q}</button>)}</div>}
       <div className="call-langs" role="group" aria-label="Language">
-        {LANGS.map(([l, name]) => <button key={l} type="button" lang={l} aria-pressed={spokenLang === l} disabled={!live} onClick={() => spokenLang !== l && onLanguage(l)}>{name}</button>)}
+        {LANGS.filter(([l]) => languages.includes(l) || (l === "hi" && languages.includes("hinglish"))).map(([l, name]) => <button key={l} type="button" lang={l} aria-pressed={spokenLang === l} disabled={!live} onClick={() => spokenLang !== l && onLanguage(l)}>{name}</button>)}
       </div>
       {(typing || noMic) && (
         <form className="call-type" onSubmit={submit}>

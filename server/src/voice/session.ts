@@ -1,4 +1,5 @@
 import type { Orchestrator, TurnResult } from "../agent/orchestrator.js";
+import type { BrandPolicy } from "../agent/brand.js";
 import { callPrompt } from "../agent/dialogue.js";
 import { render, type Lang, type TplKey } from "../agent/i18n.js";
 import { fastConfirm } from "../agent/understand.js";
@@ -32,6 +33,7 @@ export interface CallLimits {
 export const CALL_LIMITS: CallLimits = { maxMs: 240_000, noInputMs: 12_000, fillerMs: 1_600, maxTurns: 25 };
 
 export interface SessionDeps {
+  policy?: BrandPolicy;
   orch: Pick<Orchestrator, "handleMessage" | "endCall" | "setLanguage" | "noteSpoken" | "noteSpend">;
   voice: Voice;
   stt: Transcriber;
@@ -162,14 +164,14 @@ export class CallSession {
 
   private async switchTo(lang: Lang): Promise<void> {
     this.conv = await this.d.orch.setLanguage(this.conv.id, lang);
-    this.lang = lang;
+    this.lang = this.conv.state.lang ?? lang; // the brand may not offer the one asked for
     const text = this.prompt("call_again");
     await this.d.orch.noteSpoken(this.conv.id, text);
     await this.say(text);
   }
 
   private prompt(key: "call_open" | "call_again" | "call_still_there"): string {
-    return callPrompt(key, { ...this.conv.state, lang: this.lang }, this.d.now?.() ?? new Date());
+    return callPrompt(key, { ...this.conv.state, lang: this.lang }, this.d.now?.() ?? new Date(), this.d.policy);
   }
 
   /** Speaks sentence by sentence. The caption goes out first, so the words are there even if the sound is not. */

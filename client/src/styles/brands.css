@@ -1,0 +1,72 @@
+/* ---- brands: who, the rules, and what they sound like ---------------------------- */
+.brands { min-height: 0; display: grid; grid-template-columns: minmax(210px, 260px) minmax(380px, 1fr) minmax(320px, 1.05fr); background: var(--surface); }
+.brands h1 { padding: 16px 16px 8px; font-size: var(--t-lg); color: var(--ink-strong); }
+.brands h2 { font-size: 1rem; color: var(--ink-strong); }
+
+.brand-list { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); border-right: 1.5px solid var(--rule-strong); }
+.brand-list ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; scrollbar-width: thin; }
+.brand-list button { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 9px 14px; border: 0; border-left: 4px solid transparent; background: none; text-align: left; cursor: pointer; }
+.brand-list button:hover { background: var(--paper); }
+.brand-list button[aria-current] .q-avatar { background: var(--surface); }
+.brand-list button[aria-current] { background: var(--ink-wash); border-left-color: var(--ink); }
+.brand-list b { display: block; font-weight: 600; }
+.brand-list small { display: block; color: var(--muted); font-size: var(--t-xs); line-height: 1.35; }
+
+.brand-rules { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.brand-rules > header { padding: 14px 22px 12px; border-bottom: 1px solid var(--rule); }
+.brand-rules > header h2 { font-size: var(--t-xl); }
+.brand-fields { min-height: 0; overflow-y: auto; padding: 14px 22px; display: flex; flex-direction: column; gap: clamp(12px, 2.6dvh, 26px); scrollbar-width: thin; }
+.brand-fields fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.brand-fields legend { padding: 0; margin-bottom: 8px; font-family: var(--sign); font-stretch: 112%; font-weight: 700; color: var(--ink-strong); }
+.brand-rules > footer { display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid var(--rule); min-height: 62px; }
+.brand-saved { color: var(--rescued); font-size: var(--t-sm); font-weight: 500; }
+
+.tone-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tone-picks label { display: grid; cursor: pointer; }
+.tone-picks input, .lang-picks input, .switch-row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tone-picks span { display: block; padding: 9px 12px; border: 1.5px solid var(--rule-strong); border-radius: 4px; }
+.tone-picks b { display: block; font-weight: 600; }
+.tone-picks small { display: block; font-size: var(--t-xs); line-height: 1.35; color: var(--muted); }
+.tone-picks :checked + span { border-color: var(--ink); background: var(--ink-wash); box-shadow: inset 0 0 0 1px var(--ink); }
+
+.lang-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.lang-picks label { cursor: pointer; }
+.lang-picks span { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border: 1.5px solid var(--rule-strong); border-radius: 17px; font-size: var(--t-sm); font-weight: 500; }
+.lang-picks :checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
+.lang-picks :disabled + span { cursor: not-allowed; }
+
+.switch-row { display: grid; grid-template-columns: 38px 1fr; align-items: center; gap: 12px; min-height: 34px; cursor: pointer; }
+.switch-row small { display: block; font-size: var(--t-xs); line-height: 1.35; color: var(--muted); }
+.switch { position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--rule-strong); transition: background 0.15s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.switch-row :checked + .switch { background: var(--rescued); }
+.switch-row :checked + .switch::after { transform: translateX(16px); }
+.switch-row:has(:disabled) { cursor: default; }
+.switch-row :disabled + .switch { opacity: 0.5; }
+.tone-picks :focus-visible + span, .lang-picks :focus-visible + span, .switch-row :focus-visible + .switch { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.brand-preview { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); border-left: 1.5px solid var(--rule-strong); background: var(--wall) url("../assets/wallpaper.svg") 0 0 / 240px 240px; }
+.brand-preview > header { background: var(--surface); display: grid; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
+.preview-one { display: contents; }
+.brand-preview .messages .wa-msg { max-width: 88%; }
+
+@media (max-width: 1080px) {
+  .brands { grid-template-columns: minmax(180px, 220px) 1fr; }
+  .brand-preview { display: none; }
+}
+@media (max-width: 700px) {
+  .brands { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .brand-list { grid-template-rows: auto; border-right: 0; border-bottom: 1.5px solid var(--rule-strong); }
+  .brands h1, .brand-list small, .brand-list .q-avatar { display: none; }
+  .brand-list ul { display: flex; overflow-x: auto; }
+  .brand-list button { display: block; white-space: nowrap; border-left: 0; border-bottom: 4px solid transparent; }
+  .brand-list button[aria-current] .q-avatar { background: var(--surface); }
+.brand-list button[aria-current] { border-bottom-color: var(--ink); }
+  .tone-picks { grid-template-columns: 1fr; }
+}
+
+/* ---- does the courier go there? ---- */
+.pin-check { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: var(--t-xs); font-weight: 500; color: var(--muted); }
+.pin-check svg { flex: none; }
+.pin-check[data-tone="yes"] { color: var(--rescued); }
+.pin-check[data-tone="no"] { color: var(--rto); }

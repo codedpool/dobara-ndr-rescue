@@ -1,6 +1,7 @@
 import type { ReasonCode, Slot } from "../tms/types.js";
 import { classify, istNow, parseDay, parseDayPhrase, parseSlot, slotHasPassed, slotMentions, validDates, type DayResult } from "./dates.js";
 import { datesList, dateLabel, missingList, render, SLOT_LABEL, type Lang, type P, type TplKey } from "./i18n.js";
+import { allows, fitLang, type BrandPolicy } from "./brand.js";
 import { normalizeDigits } from "./pii.js";
 import type { Ctx, DialogueState, Outcome, Pending, StepResult, Understanding, WriteRequest } from "./types.js";
 
@@ -39,7 +40,11 @@ export function preferredToLang(p: string | null | undefined): Lang | null {
 }
 
 /** Languages for the opener. Unknown preference falls back to the city's usual language plus English. */
-export function openerLangs(n: Pick<NdrContext, "preferredLanguage" | "city">): Lang[] {
+export function openerLangs(n: Pick<NdrContext, "preferredLanguage" | "city">, policy?: BrandPolicy): Lang[] {
+  return [...new Set(usualLangs(n).map((l) => fitLang(l, policy)))];
+}
+
+function usualLangs(n: Pick<NdrContext, "preferredLanguage" | "city">): Lang[] {
   const known = preferredToLang(n.preferredLanguage);
   if (known) return [known];
   const city = n.city.trim().toLowerCase();
@@ -74,23 +79,27 @@ export function initialState(n: NdrContext): DialogueState {
   };
 }
 
-function openerKey(n: NdrContext): TplKey {
+/** An address NDR whose brand keeps address changes with its own people: there is nothing for the agent to ask. */
+export const deskOnly = (reason: ReasonCode, policy?: BrandPolicy): boolean => reason === "ADDRESS_ISSUE" && !allows(policy, "address");
+
+function openerKey(n: NdrContext, policy?: BrandPolicy): TplKey {
   const f = remarkFlags(n.remark);
+  if (deskOnly(n.reason, policy)) return "opener_address_desk";
   switch (n.reason) {
     case "CUSTOMER_NOT_REACHABLE": return "opener_not_reached";
     case "FUTURE_DELIVERY_REQUESTED": return "opener_future";
     case "ADDRESS_ISSUE": return f.pincode ? "opener_address_pincode" : f.house ? "opener_address_house" : "opener_address_landmark";
-    case "CUSTOMER_REFUSED": return f.notOrdered ? "opener_not_ordered" : "opener_refused";
-    case "COD_NOT_READY": return "opener_cod_not_ready";
+    case "CUSTOMER_REFUSED": return !allows(policy, "rto") ? "opener_refused_no_return" : f.notOrdered ? "opener_not_ordered" : "opener_refused";
+    case "COD_NOT_READY": return allows(policy, "prepaid") ? "opener_cod_not_ready" : "opener_cod_day_only";
     default: return "opener_not_reached";
   }
 }
 
-export function buildOpener(n: NdrContext, now: Date): string {
-  const key = openerKey(n);
+export function buildOpener(n: NdrContext, now: Date, policy?: BrandPolicy): string {
+  const key = openerKey(n, policy);
   const dates = validDates(now);
-  return openerLangs(n)
-    .map((l) => render(key, l, { name: n.name.split(/\s+/)[0], brand: n.brand, pincode: n.pincode, dates: datesList(dates, l) }))
+  return openerLangs(n, policy)
+    .map((l) => render(key, l, { tone: policy?.tone, name: n.name.split(/\s+/)[0], brand: n.brand, pincode: n.pincode, dates: datesList(dates, l) }))
     .join("\n\n");
 }
 
@@ -192,17 +201,23 @@ function addressIn(text: string, u: Understanding): boolean {
 // the state machine
 // ---------------------------------------------------------------------------
 
-function params(s: DialogueState, lang: Lang, now: Date, extra: P = {}): P {
-  return { name: s.name, brand: s.brand, dates: datesList(validDates(now), lang), ...extra };
+/** The moment and the brand's rules: everything a sentence depends on besides the conversation itself. */
+export interface Setting {
+  now: Date;
+  policy?: BrandPolicy;
 }
 
-function reprompt(s: DialogueState, lang: Lang, now: Date): string {
-  const p = params(s, lang, now);
+function params(s: DialogueState, lang: Lang, { now, policy }: Setting, extra: P = {}): P {
+  return { tone: policy?.tone, name: s.name, brand: s.brand, dates: datesList(validDates(now), lang), ...extra };
+}
+
+function reprompt(s: DialogueState, lang: Lang, at: Setting): string {
+  const p = params(s, lang, at);
   if (s.stage === "confirming" && s.pending) return confirmText(s.pending, lang);
   switch (s.reason) {
     case "ADDRESS_ISSUE": return render("reprompt_address", lang, p);
-    case "CUSTOMER_REFUSED": return render("reprompt_refused", lang, p);
-    case "COD_NOT_READY": return render("reprompt_cod", lang, p);
+    case "CUSTOMER_REFUSED": return render(allows(at.policy, "rto") ? "reprompt_refused" : "reprompt_schedule", lang, p);
+    case "COD_NOT_READY": return render(allows(at.policy, "prepaid") ? "reprompt_cod" : "reprompt_schedule", lang, p);
     default: return render("reprompt_schedule", lang, p);
   }
 }
@@ -223,14 +238,16 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
   const informative = !["yes", "no", "opt_out"].includes(u.intent) && text.trim().split(/\s+/).length >= 1;
 
   // language: lock on the first informative message, switch only on a clear change of script
-  const detected = replyLangFor(u);
+  const spoken = replyLangFor(u);
+  const detected = spoken && fitLang(spoken, ctx.policy);
   if (detected && informative) {
     if (!s.langLocked) s = { ...s, lang: detected, langLocked: true };
-    else if ((u.script === "devanagari" && s.lang !== "hi") || (u.script === "tamil" && s.lang !== "ta")) s = { ...s, lang: detected };
+    else if ((u.script === "devanagari" && s.lang !== fitLang("hi", ctx.policy)) || (u.script === "tamil" && s.lang !== fitLang("ta", ctx.policy))) s = { ...s, lang: detected };
   }
-  const lang: Lang = s.lang ?? detected ?? "en";
-  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
-  const rp = () => reprompt(s, lang, ctx.now);
+  const lang: Lang = fitLang(s.lang ?? detected ?? "en", ctx.policy);
+  if (s.lang && s.lang !== lang) s = { ...s, lang };
+  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx, extra));
+  const rp = () => reprompt(s, lang, ctx);
 
   // -- things that apply in every stage ---------------------------------------
   if (u.intent === "opt_out") return optOut(s, lang, ctx);
@@ -238,7 +255,7 @@ export async function step(prev: DialogueState, u: Understanding, text: string, 
 
   if (u.intent === "abuse") return { state: done(s, "closed", "closed"), replies: [out("abuse_close")], handoff: { reason: "abusive customer" } };
   if (u.intent === "human") return { state: done(s, "handed_off", "handed_off"), replies: [out("handoff_ack")], handoff: { reason: "customer asked for a person" } };
-  if (u.intent === "discount") return { state: s, replies: [out("no_promise", { reprompt: rp() })] };
+  if (u.intent === "discount") return { state: s, replies: [out(allows(ctx.policy, "rto") ? "no_promise" : "no_promise_no_return", { reprompt: rp() })] };
   if (u.intent === "off_topic") return { state: s, replies: [out("redirect", { reprompt: rp() })] };
 
   const day = readDay(text, u, ctx.now);
@@ -360,11 +377,11 @@ function unclear(s: DialogueState, lang: Lang, ctx: Ctx): StepResult {
   if (clarify >= CLARIFY_LIMIT) {
     return { state: done(next, "handed_off", "handed_off"), replies: [render("handoff_ack", lang)], handoff: { reason: "could not understand the customer" } };
   }
-  return { state: next, replies: [render("clarify", lang, { reprompt: reprompt(next, lang, ctx.now) })] };
+  return { state: next, replies: [render("clarify", lang, { reprompt: reprompt(next, lang, ctx) })] };
 }
 
 function toRto(s: DialogueState, lang: Lang, ctx: Ctx, text: string): StepResult {
-  if (ctx.allowed && !ctx.allowed("rto")) return { state: s, replies: [render("handoff_ack", lang)], handoff: { reason: "return not allowed for this brand" } };
+  if (!allows(ctx.policy, "rto")) return { state: done(s, "handed_off", "handed_off"), replies: [render("handoff_ack", lang)], handoff: { reason: "return not allowed for this brand" } };
   const notOrdered = /never ordered|not ordered|didn'?t order|did not order|order hi nahi|order nahi kiya|ऑर्डर नहीं किया|ऑर्डर ही नहीं|ஆர்டர் செய்யவில்லை/i.test(text) || remarkFlags(s.remark).notOrdered;
   const pending: Pending = { kind: "rto", reason: notOrdered ? "customer says not ordered" : "customer refused delivery" };
   const next = { ...s, stage: "confirming" as const, pending, clarify: 0 };
@@ -372,14 +389,13 @@ function toRto(s: DialogueState, lang: Lang, ctx: Ctx, text: string): StepResult
 }
 
 function toPrepaid(s: DialogueState, lang: Lang, ctx: Ctx): StepResult {
-  if (ctx.allowed && !ctx.allowed("prepaid")) return { state: s, replies: [render("handoff_ack", lang)], handoff: { reason: "prepaid not allowed for this brand" } };
+  if (!allows(ctx.policy, "prepaid")) return { state: done(s, "handed_off", "handed_off"), replies: [render("handoff_ack", lang)], handoff: { reason: "prepaid not allowed for this brand" } };
   const pending: Pending = { kind: "prepaid" };
   return { state: { ...s, stage: "confirming", pending, clarify: 0 }, replies: [render("confirm_prepaid", lang)] };
 }
 
 async function collectSchedule(s: DialogueState, u: Understanding, day: DayResult, slot: Slot | null, lang: Lang, ctx: Ctx, slotUnclear = false, keepCash = false): Promise<StepResult> {
-  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
-  if (ctx.allowed && !ctx.allowed("reattempt")) return { state: s, replies: [out("handoff_ack")], handoff: { reason: "reattempt not allowed for this brand" } };
+  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx, extra));
 
   if (!day.ok && day.reason !== "none") {
     const key: TplKey = day.reason === "sunday" ? "day_sunday" : "day_window";
@@ -411,8 +427,8 @@ async function collectSchedule(s: DialogueState, u: Understanding, day: DayResul
 }
 
 async function collectAddress(s: DialogueState, u: Understanding, text: string, lang: Lang, ctx: Ctx): Promise<StepResult> {
-  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx.now, extra));
-  if (ctx.allowed && !ctx.allowed("address")) return { state: s, replies: [out("handoff_ack")], handoff: { reason: "address change not allowed for this brand" } };
+  const out = (key: TplKey, extra: P = {}) => render(key, lang, params(s, lang, ctx, extra));
+  if (!allows(ctx.policy, "address")) return { state: done(s, "handed_off", "handed_off"), replies: [out("handoff_ack")], handoff: { reason: "address change not allowed for this brand" } };
 
   const flags = remarkFlags(s.remark);
   const slots = { ...s.slots };
@@ -462,6 +478,8 @@ async function collectAddress(s: DialogueState, u: Understanding, text: string, 
 }
 
 async function execute(s: DialogueState, pending: Pending, lang: Lang, ctx: Ctx): Promise<StepResult> {
+  // the brand may have changed its rules since we asked
+  if (!allows(ctx.policy, pending.kind)) return { state: done(s, "handed_off", "handed_off"), replies: [render("handoff_ack", lang)], handoff: { reason: `${pending.kind} not allowed for this brand` } };
   const req: WriteRequest =
     pending.kind === "reattempt" ? { action: "reattempt", date: pending.date, slot: pending.slot }
     : pending.kind === "address" ? { action: "address", line1: pending.line1, landmark: pending.landmark, city: pending.city, pincode: pending.pincode }
@@ -473,28 +491,34 @@ async function execute(s: DialogueState, pending: Pending, lang: Lang, ctx: Ctx)
   if (!res.ok) {
     return { state: done(withDecision, "handed_off", "handed_off"), replies: [render("write_failed", lang)], handoff: { reason: `write failed: ${res.reason}` } };
   }
+  return settled(withDecision, pending, lang, ctx.policy, res.link ?? undefined);
+}
+
+/** The TMS has it: close the conversation on that outcome and tell the customer. */
+export function settled(withDecision: DialogueState, pending: Pending, lang: Lang, policy: BrandPolicy | undefined, link?: string): { state: DialogueState; replies: string[] } {
+  const tone = policy?.tone;
   switch (pending.kind) {
     case "reattempt":
-      return { state: done(withDecision, "reattempt"), replies: [render("reattempt_done", lang, { date: dateLabel(pending.date, lang), slot: SLOT_LABEL[lang][pending.slot] })] };
+      return { state: done(withDecision, "reattempt"), replies: [render("reattempt_done", lang, { tone, date: dateLabel(pending.date, lang), slot: SLOT_LABEL[lang][pending.slot] })] };
     case "address":
-      return { state: done(withDecision, "address_update"), replies: [render("address_done", lang, { line1: pending.line1, landmark: pending.landmark, pincode: pending.pincode })] };
+      return { state: done(withDecision, "address_update"), replies: [render("address_done", lang, { tone, line1: pending.line1, landmark: pending.landmark, pincode: pending.pincode })] };
     case "prepaid":
-      return { state: done(withDecision, "prepaid"), replies: [render("prepaid_done", lang, { link: res.link ?? undefined })] };
+      return { state: done(withDecision, "prepaid"), replies: [render("prepaid_done", lang, { link })] };
     case "rto":
       return { state: done(withDecision, "rto"), replies: [render("rto_done", lang)] };
   }
 }
 
 /** Reminder, sent once when the customer has not replied. */
-export function reminderText(s: DialogueState, now: Date): string {
-  const lang: Lang = s.lang ?? "en";
-  return render("reminder", lang, params(s, lang, now, { reprompt: reprompt(s, lang, now) }));
+export function reminderText(s: DialogueState, now: Date, policy?: BrandPolicy): string {
+  const lang = fitLang(s.lang ?? "en", policy);
+  return render("reminder", lang, params(s, lang, { now, policy }, { reprompt: reprompt(s, lang, { now, policy }) }));
 }
 
 /** What the agent says at the start of a call, or when the line goes quiet: always ends with the question we are on. */
-export function callPrompt(key: "call_open" | "call_again" | "call_still_there", s: DialogueState, now: Date): string {
-  const lang: Lang = s.lang ?? "en";
-  return render(key, lang, params(s, lang, now, { reprompt: reprompt(s, lang, now) }));
+export function callPrompt(key: "call_open" | "call_again" | "call_still_there", s: DialogueState, now: Date, policy?: BrandPolicy): string {
+  const lang = fitLang(s.lang ?? "en", policy);
+  return render(key, lang, params(s, lang, { now, policy }, { reprompt: reprompt(s, lang, { now, policy }) }));
 }
 
 export { classify, istNow };
