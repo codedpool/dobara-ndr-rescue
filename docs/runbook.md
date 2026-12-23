@@ -237,7 +237,7 @@ What survives a restart:
 - **Writes** recorded as `pending` are reconciled.
 - **Inbox claims** return after their 2-minute lease.
 - **Reminders** go out when due.
-- **Human takeover leases** stay until they expire.
+- **Human takeover leases** stay until they expire; then the bot, or the queue, gets the conversation back.
 - **Model spend** is reloaded.
 
 What doesn't: a voice call in progress drops (what was said is in the chat), and the in-memory rate limiters reset. After a restart the TMS limiter starts empty, so the first minute can

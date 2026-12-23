@@ -294,6 +294,69 @@ describe("Orchestrator: human takeover", () => {
     clock = new Date("2026-12-22T05:00:00Z");
   });
 
+  it("a takeover that runs out gives the customer their reminder back", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const { conversation: c } = await orch.start(ndr({ awb: "AWB0021" }), "k", { source: "chat", enforceWindow: false });
+    await orch.takeover(c.id, "asha");
+    clock = new Date("2026-12-22T05:09:00Z");
+    await orch.runDue();
+    expect((await store.getConversation(c.id))!).toMatchObject({ mode: "human", humanOwner: "asha", reminderDueAt: null });
+    clock = new Date("2026-12-22T05:11:00Z");
+    await orch.runDue();
+    const back = (await store.getConversation(c.id))!;
+    expect(back).toMatchObject({ mode: "bot", humanOwner: null, leaseUntil: null, status: "active", needsHuman: false });
+    expect(back.reminderDueAt!.getTime()).toBeGreaterThan(clock.getTime());
+    expect((await store.listTimeline("AWB0021")).filter((e) => e.type === "human_lease_expired")).toHaveLength(1);
+    clock = new Date("2026-12-22T07:30:00Z");
+    expect(await orch.runDue()).toBe(1);
+    expect((await store.getConversation(c.id))!.reminderSent).toBe(true);
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+
+  it("a customer who wrote while nobody was looking is answered once the takeover runs out", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    const { conversation: c } = await orch.start(ndr({ awb: "AWB0022" }), "k", opts);
+    await orch.takeover(c.id, "asha");
+    clock = new Date("2026-12-22T05:02:00Z");
+    expect((await orch.handleMessage(c.id, "kal subah")).messages).toEqual([]);
+    clock = new Date("2026-12-22T05:13:00Z");
+    expect(await orch.recoverUnanswered()).toBe(0); // still marked as asha's
+    await orch.runDue();
+    expect(await orch.recoverUnanswered()).toBe(1);
+    expect((await store.getConversation(c.id))!).toMatchObject({ mode: "bot", needsHuman: false });
+    expect((await store.listMessages(c.id)).at(-1)!.role).toBe("agent");
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+
+  it("what only a person can finish goes back in the queue, whether they let go or drifted off", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch, store } = make();
+    for (const how of ["release", "drift"] as const) {
+      const { conversation: c } = await orch.start(ndr(), "k", opts);
+      await store.updateConversation(c.id, { status: "handed_off", outcome: "handed_off", needsHuman: true, needsHumanReason: "asked for a person", reminderDueAt: null });
+      expect((await orch.takeover(c.id, "asha")).needsHuman).toBe(false);
+      if (how === "release") await orch.release(c.id, "asha");
+      else {
+        clock = new Date("2026-12-22T05:11:00Z");
+        await orch.runDue();
+      }
+      expect((await store.getConversation(c.id))!, how).toMatchObject({ mode: "bot", status: "handed_off", needsHuman: true, needsHumanReason: "asked for a person", reminderDueAt: null });
+    }
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+
+  it("a person's reply settles the customer's message, so handing back leaves nobody waiting", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation: c } = await orch.start(ndr({ awb: "AWB0023" }), "k", opts);
+    await orch.takeover(c.id, "asha");
+    expect((await orch.handleMessage(c.id, "hello?")).conversation.needsHuman).toBe(true);
+    expect((await orch.humanSend(c.id, "asha", "Hi Kavya, which day suits you?")).conversation.needsHuman).toBe(false);
+    expect(await orch.release(c.id, "asha")).toMatchObject({ mode: "bot", needsHuman: false });
+  });
+
   it("STOP is honoured even while a person is in control, and then they cannot message the customer", async () => {
     clock = new Date("2026-12-22T05:00:00Z");
     const { orch } = make();

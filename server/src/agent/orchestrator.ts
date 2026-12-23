@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { logger } from "../lib/logger.js";
-import type { CallRecord, CallTrigger, Store, ConversationRecord, NewConversation } from "../store/types.js";
+import { FINISHED, type CallRecord, type CallTrigger, type Store, type ConversationRecord, type NewConversation } from "../store/types.js";
 import type { TmsClient } from "../tms/client.js";
 import { Priority } from "../tms/limiter.js";
 import { keyHash } from "../tms/factory.js";
@@ -233,8 +233,7 @@ export class Orchestrator {
     // a person is handling this one: the bot stays quiet (STOP is still honoured below)
     if (cur.mode === "human" && !stop) {
       if (cur.leaseUntil && cur.leaseUntil > now) return { conversation: await this.store.updateConversation(cur.id, { needsHuman: true }), messages: [] };
-      cur = await this.store.updateConversation(cur.id, { mode: "bot", humanOwner: null, leaseUntil: null });
-      await this.store.addTimeline({ awb: cur.awb, conversationId: cur.id, type: "human_lease_expired", detail: {} });
+      cur = await this.lapse(cur, now);
     }
 
     // wall-clock deadlines (the injectable clock is for calendar logic, not for timeouts)
@@ -458,8 +457,9 @@ export class Orchestrator {
     return { conversation: updated, messages: [] };
   }
 
-  /** Called by the worker: everything whose reminder or opener is due. */
+  /** Called by the worker: takeovers that ran out, then everything whose reminder or opener is due. */
   async runDue(limit = 25): Promise<number> {
+    await this.endLapsed(limit);
     const due = await this.store.dueReminders(this.clock(), limit);
     let n = 0;
     for (const c of due) {
@@ -609,11 +609,46 @@ export class Orchestrator {
       if (conv.mode !== "human") return conv;
       if (conv.humanOwner !== agent) throw new OrchestratorError("conflict", `${conv.humanOwner} is handling this conversation`);
       await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_release", detail: { agent } });
-      const active = conv.status === "active";
-      return this.store.updateConversation(conv.id, {
-        mode: "bot", humanOwner: null, leaseUntil: null, reminderDueAt: active ? this.nextReminder(this.clock(), conv.source) : null,
-      });
+      return this.store.updateConversation(conv.id, this.withoutPerson(conv, this.clock()));
     }));
+  }
+
+  /**
+   * What a conversation goes back to when nobody holds it any more. An open one is the agent's again: its reminder
+   * clock restarts, and a message the person left unanswered is picked up by recoverUnanswered. One the agent had
+   * already given up on goes back in the queue.
+   */
+  private withoutPerson(conv: ConversationRecord, now: Date): Partial<ConversationRecord> {
+    const open = conv.status === "active";
+    const stuck = conv.status === "handed_off" || conv.status === "no_reply";
+    return {
+      mode: "bot", humanOwner: null, leaseUntil: null, reminderDueAt: open ? this.nextReminder(now, conv.source) : null,
+      needsHuman: stuck, needsHumanReason: stuck ? conv.needsHumanReason ?? "taken over, but not finished" : null,
+    };
+  }
+
+  private async lapse(conv: ConversationRecord, now: Date): Promise<ConversationRecord> {
+    const back = this.withoutPerson(conv, now);
+    await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_lease_expired", detail: { agent: conv.humanOwner, waiting: back.needsHuman } });
+    return this.store.updateConversation(conv.id, back);
+  }
+
+  /** Someone took over and drifted off: without this the customer would never hear from anyone again. */
+  private async endLapsed(limit: number): Promise<void> {
+    for (const { id } of await this.store.lapsedTakeovers(this.clock(), limit)) {
+      try {
+        const conv = await this.store.withLock(id, async () => {
+          const c = await this.mustGet(id);
+          const now = this.clock();
+          // they may have replied, let go or finished while we waited for the lock
+          if (c.mode !== "human" || !c.leaseUntil || c.leaseUntil > now || FINISHED.includes(c.status)) return null;
+          return this.lapse(c, now);
+        });
+        if (conv) this.announceConv(conv);
+      } catch (err) {
+        logger.error({ err, conversationId: id }, "could not end a lapsed takeover");
+      }
+    }
   }
 
   /** Check-before-send: the lease and the customer's opt-out are re-read inside the lock. */
@@ -630,7 +665,7 @@ export class Orchestrator {
       if (promisesMoney(text)) throw new OrchestratorError("rejected", "messages may not promise a refund, discount or free delivery");
       await this.store.addMessage({ conversationId: conv.id, role: "human", text, meta: { agent } });
       await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_message", detail: { agent } });
-      const updated = await this.store.updateConversation(conv.id, { lastMessageAt: now, leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000) });
+      const updated = await this.store.updateConversation(conv.id, { lastMessageAt: now, needsHuman: false, leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000) });
       return { conversation: updated, messages: [text] };
     }));
   }

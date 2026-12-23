@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BrandRecord } from "../agent/brand.js";
 import {
-  ARCHIVED,
+  ARCHIVED, FINISHED, waitsForPerson,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
   type InboxRecord,
   type CallRecord, type NewCall,
@@ -9,7 +9,6 @@ import {
 } from "./types.js";
 
 /** In-memory store for tests and the eval harness. Same behaviour as Postgres, no network. */
-const FINISHED = ["resolved", "closed", "opted_out"];
 
 export class MemoryStore implements Store {
   convs = new Map<string, ConversationRecord>();
@@ -85,11 +84,11 @@ export class MemoryStore implements Store {
     if (f.outcome) rows = rows.filter((c) => c.outcome === f.outcome);
     if (f.mode) rows = rows.filter((c) => c.mode === f.mode);
     if (f.source) rows = rows.filter((c) => c.source === f.source);
-    if (f.needsHuman !== undefined) rows = rows.filter((c) => c.needsHuman === f.needsHuman);
+    if (f.needsHuman !== undefined) rows = rows.filter((c) => waitsForPerson(c) === f.needsHuman);
     if (f.q) rows = rows.filter((c) => (c.awb + c.customerName + c.brand).toLowerCase().includes(f.q!.toLowerCase()));
     if (!f.outcome && !f.q) rows = rows.filter((c) => c.outcome !== ARCHIVED);
     // whoever is waiting for a person comes first, so paging can never push them off the first page
-    const waiting = (c: ConversationRecord) => Number(c.needsHuman && !FINISHED.includes(c.status));
+    const waiting = (c: ConversationRecord) => Number(waitsForPerson(c));
     rows.sort((a, b) => waiting(b) - waiting(a) || b.updatedAt.getTime() - a.updatedAt.getTime());
     return rows.slice(f.offset ?? 0, (f.offset ?? 0) + (f.limit ?? 200)).map((c) => ({ ...c }));
   }
@@ -114,6 +113,13 @@ export class MemoryStore implements Store {
       .map((c) => ({ ...c }));
   }
 
+  async lapsedTakeovers(now: Date, limit = 50) {
+    return [...this.convs.values()]
+      .filter((c) => c.mode === "human" && c.leaseUntil && c.leaseUntil <= now && !FINISHED.includes(c.status))
+      .slice(0, limit)
+      .map((c) => ({ ...c }));
+  }
+
   async addMessage(m: Pick<MessageRecord, "conversationId" | "role" | "text"> & { meta?: Record<string, unknown> }) {
     const rec: MessageRecord = { id: this.seq++, meta: {}, createdAt: new Date(), ...m };
     this.msgs.push(rec);
@@ -133,6 +139,7 @@ export class MemoryStore implements Store {
       .filter((c) => !f.source || c.source === f.source)
       .map((c) => ({
         id: c.id, brand: c.brand, reasonCode: c.reasonCode, language: c.language, status: c.status, outcome: c.outcome, needsHuman: c.needsHuman,
+        mode: c.mode, leaseUntil: c.leaseUntil,
         source: c.source, startedAt: c.startedAt, firstContactAt: c.firstContactAt, resolvedAt: c.resolvedAt,
         sent: this.msgs.filter((m) => m.conversationId === c.id && (m.role === "agent" || m.role === "human") && m.meta.channel !== "voice").length,
         llmUsd: this.llm.filter((l) => l.conversationId === c.id).reduce((a, l) => a + l.costUsd, 0),

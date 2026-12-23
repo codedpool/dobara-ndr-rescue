@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/index.js";
 import { brands, calls, conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
 import {
-  ARCHIVED,
+  ARCHIVED, FINISHED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
   type InboxRecord, type InboxStatus, type StatsRow, type CallRecord, type NewCall,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
@@ -103,14 +103,15 @@ export class PgStore implements Store {
     if (f.outcome) where.push(eq(conversations.outcome, f.outcome));
     if (f.mode) where.push(eq(conversations.mode, f.mode));
     if (f.source) where.push(eq(conversations.source, f.source));
-    if (f.needsHuman !== undefined) where.push(eq(conversations.needsHuman, f.needsHuman));
+    // waitsForPerson, in SQL
+    const waiting = sql`((${conversations.status} in ('handed_off', 'no_reply') or (${conversations.status} = 'active' and ${conversations.needsHuman})) and not (${conversations.mode} = 'human' and coalesce(${conversations.leaseUntil} > now(), false)))`;
+    if (f.needsHuman !== undefined) where.push(f.needsHuman ? waiting : sql`not ${waiting}`);
     if (f.q) {
       const like = `%${escapeLike(f.q)}%`;
       where.push(or(ilike(conversations.awb, like), ilike(conversations.customerName, like), ilike(conversations.brand, like))!);
     }
     if (!f.outcome && !f.q) where.push(sql`${conversations.outcome} is distinct from ${ARCHIVED}`);
     // whoever is waiting for a person comes first, so paging can never push them off the first page
-    const waiting = sql`(${conversations.needsHuman} and ${conversations.status} not in ('resolved', 'closed', 'opted_out'))`;
     const rows = await this.db
       .select()
       .from(conversations)
@@ -153,6 +154,16 @@ export class PgStore implements Store {
     return rows.map(toConv);
   }
 
+  async lapsedTakeovers(now: Date, limit = 50) {
+    const rows = await this.db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.mode, "human"), lte(conversations.leaseUntil, now), notInArray(conversations.status, FINISHED)))
+      .orderBy(asc(conversations.leaseUntil))
+      .limit(limit);
+    return rows.map(toConv);
+  }
+
   // ---- messages / timeline ---------------------------------------------------
 
   async addMessage(m: Pick<MessageRecord, "conversationId" | "role" | "text"> & { meta?: Record<string, unknown> }) {
@@ -182,6 +193,7 @@ export class PgStore implements Store {
       .select({
         id: conversations.id, brand: conversations.brand, reasonCode: conversations.reasonCode, language: conversations.language,
         status: conversations.status, outcome: conversations.outcome, needsHuman: conversations.needsHuman, source: conversations.source,
+        mode: conversations.mode, leaseUntil: conversations.leaseUntil,
         startedAt: conversations.startedAt, firstContactAt: conversations.firstContactAt, resolvedAt: conversations.resolvedAt,
         // the outer id is written out in full: drizzle renders ${conversations.id} as a bare "id", which inside these
         // subqueries resolves to the inner table's own bigint id and fails (uuid = bigint)

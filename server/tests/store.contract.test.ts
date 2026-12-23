@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, runMigrations, schema } from "../src/db/index.js";
+import { computeMetrics } from "../src/console/metrics.js";
 import { MemoryStore } from "../src/store/memory.js";
 import { PgStore } from "../src/store/pg.js";
 import type { NewConversation, Store } from "../src/store/types.js";
@@ -114,6 +115,41 @@ function contract(name: string, make: () => Store) {
       const ids = (await s.dueReminders(new Date(), 500)).map((c) => c.id);
       expect(ids).toContain(due.id);
       for (const x of [human, closed, future]) expect(ids).not.toContain(x.id);
+    });
+
+    it("finds takeovers that ran out, but not live ones or finished conversations", async () => {
+      const past = new Date(Date.now() - 60_000), ahead = new Date(Date.now() + 60_000);
+      const make = async (p: Parameters<Store["updateConversation"]>[1]) => (await s.updateConversation((await s.createConversation(sample())).id, p)).id;
+      const lapsed = await make({ mode: "human", humanOwner: "asha", leaseUntil: past });
+      const handed = await make({ mode: "human", humanOwner: "asha", leaseUntil: past, status: "handed_off" });
+      const live = await make({ mode: "human", humanOwner: "asha", leaseUntil: ahead });
+      const done = await make({ mode: "human", humanOwner: "asha", leaseUntil: past, status: "resolved" });
+      const bot = await make({});
+      const ids = (await s.lapsedTakeovers(new Date(), 500)).map((c) => c.id);
+      expect(ids).toEqual(expect.arrayContaining([lapsed, handed]));
+      for (const x of [live, done, bot]) expect(ids).not.toContain(x);
+    });
+
+    it("lists whoever is waiting for a person first, and nobody a colleague is already with", async () => {
+      const brand = `W${tag}`;
+      const make = async (p: Parameters<Store["updateConversation"]>[1]) => (await s.updateConversation((await s.createConversation(sample({ brand }))).id, p)).id;
+      const past = new Date(Date.now() - 60_000), ahead = new Date(Date.now() + 60_000);
+      const waiting = [
+        await make({ status: "handed_off", needsHuman: true }),
+        await make({ status: "handed_off", needsHuman: false, mode: "human", humanOwner: "asha", leaseUntil: past }),
+        await make({ status: "no_reply", needsHuman: true }),
+      ];
+      const others = [
+        await make({ status: "handed_off", needsHuman: true, mode: "human", humanOwner: "asha", leaseUntil: ahead }),
+        await make({ status: "resolved", needsHuman: true }),
+        await make({ status: "active" }),
+      ];
+      const ids = (await s.listConversations({ brand })).map((c) => c.id);
+      expect(new Set(ids.slice(0, 3))).toEqual(new Set(waiting));
+      expect(new Set((await s.listConversations({ brand, needsHuman: true })).map((c) => c.id))).toEqual(new Set(waiting));
+      expect(new Set((await s.listConversations({ brand, needsHuman: false })).map((c) => c.id))).toEqual(new Set(others));
+      const rows = (await s.statsRows()).filter((r) => r.brand === brand);
+      expect(computeMetrics(rows, { usdInr: 85, msgCostInr: 0, gstRate: 0 }).needsHuman).toBe(3);
     });
 
     it("records model calls and totals the spend", async () => {

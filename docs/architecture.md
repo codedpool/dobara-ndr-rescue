@@ -250,7 +250,9 @@ changes.
   TMS writes update live over Server-Sent Events.
 - **Takeover takes a 10-minute lease**, renewed each time the person replies or acts. While someone holds it, the bot stays
   silent. The bot's own turn re-reads the lease inside the lock before sending, so a takeover that lands mid-turn
-  stops the bot's reply.
+  stops the bot's reply. If the lease runs out, the worker ends the takeover within 30 seconds: an open conversation
+  goes back to the bot, which answers anything left unanswered and restarts the reminder, and one that needs a
+  person goes back in the queue. Handing back does the same.
 - **Human actions** (re-attempt, address, prepaid, RTO, close) go through the same ledger and the same date and
   pincode rules as the bot.
 - **Phone numbers are masked in the list.** Revealing one is logged with the person's name.
@@ -317,7 +319,7 @@ only ever use the key's hash.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 418): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 435): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
 - **Load test** ([load.test.ts](../server/tests/load.test.ts)): 2,000 NDRs through a TMS that fails and loses

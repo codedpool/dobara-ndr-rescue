@@ -123,12 +123,21 @@ export type NewCall = Pick<CallRecord, "conversationId" | "awb" | "trigger" | "r
  */
 export const ARCHIVED = "archived";
 
+/** Statuses nothing more will happen to unless the customer writes again. */
+export const FINISHED: ConvStatus[] = ["resolved", "closed", "opted_out"];
+
+/** The agent cannot take this one further and nobody is on it. The queue, its filter and the headline number all mean this. */
+export const waitsForPerson = (c: Pick<ConversationRecord, "status" | "needsHuman" | "mode" | "leaseUntil">, now = new Date()): boolean =>
+  (c.status === "handed_off" || c.status === "no_reply" || (c.status === "active" && c.needsHuman)) &&
+  !(c.mode === "human" && c.leaseUntil !== null && c.leaseUntil > now);
+
 export interface ConversationFilter {
   status?: string;
   brand?: string;
   reason?: string;
   language?: string;
   outcome?: string;
+  /** Waiting for a person right now (see waitsForPerson). */
   needsHuman?: boolean;
   mode?: string;
   q?: string;
@@ -163,6 +172,8 @@ export interface StatsRow {
   status: ConvStatus;
   outcome: string | null;
   needsHuman: boolean;
+  mode: ConversationRecord["mode"];
+  leaseUntil: Date | null;
   source: ConvSource;
   startedAt: Date;
   firstContactAt: Date | null;
@@ -194,6 +205,8 @@ export interface Store {
   listConversations(f?: ConversationFilter): Promise<ConversationRecord[]>;
   updateConversation(id: string, patch: Partial<ConversationRecord>): Promise<ConversationRecord>;
   dueReminders(now: Date, limit?: number): Promise<ConversationRecord[]>;
+  /** Unfinished conversations still marked as a person's although their takeover has run out. */
+  lapsedTakeovers(now: Date, limit?: number): Promise<ConversationRecord[]>;
   /** Conversations the agent owes an answer: the customer wrote before `before` and nothing has gone back since. */
   unanswered(before: Date, limit?: number): Promise<ConversationRecord[]>;
 

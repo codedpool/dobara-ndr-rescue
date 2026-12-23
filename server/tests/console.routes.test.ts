@@ -154,7 +154,7 @@ describe("metrics", () => {
   it("counts rescues, time to resolve and cost per rescued shipment", () => {
     const t = (min: number) => new Date(Date.UTC(2026, 11, 22, 5, min));
     const row = (o: Partial<StatsRow>): StatsRow => ({
-      id: String(seq++), brand: "Wakefit", reasonCode: "CUSTOMER_NOT_REACHABLE", language: "en", status: "active", outcome: null, needsHuman: false, source: "poller",
+      id: String(seq++), brand: "Wakefit", reasonCode: "CUSTOMER_NOT_REACHABLE", language: "en", status: "active", outcome: null, needsHuman: false, mode: "bot", leaseUntil: null, source: "poller",
       startedAt: t(0), firstContactAt: t(1), resolvedAt: null, sent: 2, llmUsd: 0.0002, calls: 0, callsAnswered: 0, voiceInr: 0, ...o,
     });
     const m = computeMetrics(

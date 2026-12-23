@@ -1,4 +1,4 @@
-import { ARCHIVED, type StatsRow } from "../store/types.js";
+import { ARCHIVED, waitsForPerson, type StatsRow } from "../store/types.js";
 
 export interface CostModel {
   usdInr: number;
@@ -27,6 +27,7 @@ export interface Metrics {
   rto: number;
   optedOut: number;
   noReply: number;
+  /** Waiting for a person right now: not finished, and nobody has taken it over. */
   needsHuman: number;
   /** Minutes from first contact to resolution. */
   resolveMinutesMedian: number | null;
@@ -64,7 +65,7 @@ function breakdown(rows: StatsRow[], key: (r: StatsRow) => string): Breakdown[] 
   return [...m.values()].sort((a, b) => b.n - a.n);
 }
 
-export function computeMetrics(all: StatsRow[], cost: CostModel): Metrics {
+export function computeMetrics(all: StatsRow[], cost: CostModel, now = new Date()): Metrics {
   const rows = all.filter((r) => r.outcome !== ARCHIVED);
   const contacted = rows.filter((r) => r.firstContactAt);
   const within30 = contacted.filter((r) => r.firstContactAt!.getTime() - r.startedAt.getTime() <= 30 * 60_000).length;
@@ -93,7 +94,7 @@ export function computeMetrics(all: StatsRow[], cost: CostModel): Metrics {
     rto: rows.filter((r) => r.outcome === "rto").length,
     optedOut: rows.filter((r) => r.status === "opted_out").length,
     noReply: rows.filter((r) => r.status === "no_reply").length,
-    needsHuman: rows.filter((r) => r.needsHuman).length,
+    needsHuman: rows.filter((r) => waitsForPerson(r, now)).length,
     resolveMinutesMedian: round(quantile(durations, 0.5)),
     resolveMinutesP90: round(quantile(durations, 0.9)),
     calls: {
