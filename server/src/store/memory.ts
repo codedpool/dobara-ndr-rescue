@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
+  ARCHIVED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
   type InboxRecord,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
 } from "./types.js";
 
 /** In-memory store for tests and the eval harness. Same behaviour as Postgres, no network. */
+const FINISHED = ["resolved", "closed", "opted_out"];
+
 export class MemoryStore implements Store {
   convs = new Map<string, ConversationRecord>();
   msgs: MessageRecord[] = [];
@@ -82,7 +85,10 @@ export class MemoryStore implements Store {
     if (f.source) rows = rows.filter((c) => c.source === f.source);
     if (f.needsHuman !== undefined) rows = rows.filter((c) => c.needsHuman === f.needsHuman);
     if (f.q) rows = rows.filter((c) => (c.awb + c.customerName + c.brand).toLowerCase().includes(f.q!.toLowerCase()));
-    rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    if (!f.outcome && !f.q) rows = rows.filter((c) => c.outcome !== ARCHIVED);
+    // whoever is waiting for a person comes first, so paging can never push them off the first page
+    const waiting = (c: ConversationRecord) => Number(c.needsHuman && !FINISHED.includes(c.status));
+    rows.sort((a, b) => waiting(b) - waiting(a) || b.updatedAt.getTime() - a.updatedAt.getTime());
     return rows.slice(f.offset ?? 0, (f.offset ?? 0) + (f.limit ?? 200)).map((c) => ({ ...c }));
   }
   async updateConversation(id: string, patch: Partial<ConversationRecord>) {

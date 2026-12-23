@@ -1,4 +1,4 @@
-import type { StatsRow } from "../store/types.js";
+import { ARCHIVED, type StatsRow } from "../store/types.js";
 
 export interface CostModel {
   usdInr: number;
@@ -14,6 +14,8 @@ export interface Breakdown {
 
 export interface Metrics {
   conversations: number;
+  /** Sandbox backlog closed in bulk without an answer. Not part of any other number here. */
+  archived: number;
   contacted: number;
   /** Share of contacted customers whose first message went out within 30 minutes of the NDR reaching us. */
   contactedWithin30Pct: number | null;
@@ -61,7 +63,8 @@ function breakdown(rows: StatsRow[], key: (r: StatsRow) => string): Breakdown[] 
   return [...m.values()].sort((a, b) => b.n - a.n);
 }
 
-export function computeMetrics(rows: StatsRow[], cost: CostModel): Metrics {
+export function computeMetrics(all: StatsRow[], cost: CostModel): Metrics {
+  const rows = all.filter((r) => r.outcome !== ARCHIVED);
   const contacted = rows.filter((r) => r.firstContactAt);
   const within30 = contacted.filter((r) => r.firstContactAt!.getTime() - r.startedAt.getTime() <= 30 * 60_000).length;
   const rescued = rows.filter((r) => isRescued(r.outcome)).length;
@@ -78,6 +81,7 @@ export function computeMetrics(rows: StatsRow[], cost: CostModel): Metrics {
 
   return {
     conversations: rows.length,
+    archived: all.length - rows.length,
     contacted: contacted.length,
     contactedWithin30Pct: contacted.length ? round((100 * within30) / contacted.length) : null,
     active: rows.filter((r) => r.status === "active").length,

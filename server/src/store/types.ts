@@ -22,6 +22,7 @@ export interface ConversationRecord {
   language: string | null;
   script: string | null;
   status: ConvStatus;
+  /** Outcome, or `archived` for backlog closed in bulk without an answer (see ARCHIVED). */
   outcome: string | null;
   mode: "bot" | "human";
   humanOwner: string | null;
@@ -92,6 +93,12 @@ export interface LlmCallRecord {
   latencyMs: number;
   createdAt?: Date;
 }
+
+/**
+ * Outcome of conversations closed in bulk because nobody could ever answer them (the sandbox's own backlog).
+ * They stay in the database and in search, but the default list and the headline numbers leave them out.
+ */
+export const ARCHIVED = "archived";
 
 export interface ConversationFilter {
   status?: string;

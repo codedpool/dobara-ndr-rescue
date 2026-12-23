@@ -105,10 +105,12 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
     r.get("/conversations", async (req, reply) => {
       const q = listQuery.safeParse(req.query);
       if (!q.success) return reply.code(400).send({ error: "bad_request", message: q.error.issues[0]?.message ?? "bad query" });
-      const { needsHuman, ...rest } = q.data;
-      const rows = await d.store.listConversations({ ...rest, needsHuman: needsHuman === undefined ? undefined : needsHuman === "true" });
+      const { needsHuman, limit, ...rest } = q.data;
+      // one extra row tells the page whether there is more to load
+      const found = await d.store.listConversations({ ...rest, limit: limit + 1, needsHuman: needsHuman === undefined ? undefined : needsHuman === "true" });
+      const rows = found.slice(0, limit);
       const last = await d.store.lastMessages(rows.map((c) => c.id));
-      return { items: rows.map((c) => summary(c, last.get(c.id))) };
+      return { items: rows.map((c) => summary(c, last.get(c.id))), hasMore: found.length > limit };
     });
 
     r.get<{ Params: { id: string } }>("/conversations/:id", async (req, reply) => {

@@ -2,6 +2,7 @@ import { and, asc, desc, eq, ilike, inArray, isNotNull, lte, or, sql, type SQL }
 import type { Db } from "../db/index.js";
 import { conversations, llmCalls, messages, ndrInbox, suppressions, timelineEvents, tmsWrites } from "../db/schema.js";
 import {
+  ARCHIVED,
   KeyedMutex, MAX_INBOX_ATTEMPTS,
   type InboxRecord, type InboxStatus, type StatsRow,
   type ConversationFilter, type ConversationRecord, type LlmCallRecord, type MessageRecord, type NewConversation, type Store, type TimelineRecord, type WriteRecord, type WriteStatus,
@@ -106,11 +107,14 @@ export class PgStore implements Store {
       const like = `%${escapeLike(f.q)}%`;
       where.push(or(ilike(conversations.awb, like), ilike(conversations.customerName, like), ilike(conversations.brand, like))!);
     }
+    if (!f.outcome && !f.q) where.push(sql`${conversations.outcome} is distinct from ${ARCHIVED}`);
+    // whoever is waiting for a person comes first, so paging can never push them off the first page
+    const waiting = sql`(${conversations.needsHuman} and ${conversations.status} not in ('resolved', 'closed', 'opted_out'))`;
     const rows = await this.db
       .select()
       .from(conversations)
       .where(where.length ? and(...where) : undefined)
-      .orderBy(desc(conversations.updatedAt))
+      .orderBy(desc(waiting), desc(conversations.updatedAt), desc(conversations.id))
       .limit(Math.min(f.limit ?? 200, 1000))
       .offset(f.offset ?? 0);
     return rows.map(toConv);

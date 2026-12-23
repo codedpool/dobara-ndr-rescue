@@ -46,6 +46,20 @@ function contract(name: string, make: () => Store) {
       expect((await s.listConversations({ q: "100%_nothing" })).length).toBe(0);
     });
 
+    it("leaves archived backlog out of the list, but not out of search, and puts whoever needs a person first", async () => {
+      const brand = `Z${tag}`;
+      const old = await s.createConversation(sample({ brand }));
+      const needs = await s.createConversation(sample({ brand }));
+      const chat = await s.createConversation(sample({ brand }));
+      await s.updateConversation(needs.id, { needsHuman: true, status: "handed_off" });
+      await s.updateConversation(old.id, { status: "closed", outcome: "archived" });
+      await s.updateConversation(chat.id, { language: "en" });
+      expect((await s.listConversations({ brand })).map((c) => c.id)).toEqual([needs.id, chat.id]);
+      expect((await s.listConversations({ brand, outcome: "archived" })).map((c) => c.id)).toEqual([old.id]);
+      expect((await s.listConversations({ q: old.awb })).map((c) => c.id)).toEqual([old.id]);
+      expect((await s.listConversations({ brand, limit: 1, offset: 1 })).map((c) => c.id)).toEqual([chat.id]);
+    });
+
     it("keeps messages in order and the timeline per shipment", async () => {
       const c = await s.createConversation(sample());
       await s.addMessage({ conversationId: c.id, role: "agent", text: "hello" });
