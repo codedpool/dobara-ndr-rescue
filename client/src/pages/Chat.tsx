@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { Bubble, ChatHeader, dayChip, Typing, type Tick } from "../components/chat";
+import { Bubble, ChatHeader, dayChip, SendIcon, Typing, type Tick } from "../components/chat";
 import { api, ApiError, type ChatView } from "../lib/api";
 import { useLive } from "../lib/live";
+import { Backdrop } from "../scene/Backdrop";
 
 /** The customer's side: a phone-sized chat with the brand's delivery desk. */
 export function ChatPage({ token }: { token: string }) {
@@ -75,6 +76,7 @@ export function ChatPage({ token }: { token: string }) {
   if (missing) {
     return (
       <main className="wa-stage">
+        <Backdrop house />
         <div className="wa-phone wa-gone">
           <h1>This chat link has expired</h1>
           <p>Links work for 7 days. If your delivery still needs sorting out, reply to the latest message from the courier and you'll get a new link.</p>
@@ -82,7 +84,7 @@ export function ChatPage({ token }: { token: string }) {
       </main>
     );
   }
-  if (!view) return <main className="wa-stage"><div className="wa-phone" aria-busy="true" /></main>;
+  if (!view) return <main className="wa-stage"><Backdrop house /><div className="wa-phone" aria-busy="true" /></main>;
 
   const c = view.conversation;
   const msgs = view.messages;
@@ -92,6 +94,7 @@ export function ChatPage({ token }: { token: string }) {
 
   return (
     <main className="wa-stage">
+      <Backdrop house />
       <div className="wa-phone">
         <ChatHeader
           title={`${c.brand} delivery`}
@@ -134,7 +137,7 @@ export function ChatPage({ token }: { token: string }) {
             placeholder="Message" aria-label="Message" autoComplete="off" enterKeyHint="send"
           />
           <button className="wa-send" disabled={!draft.trim()} aria-label="Send">
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z" fill="currentColor" /></svg>
+            <SendIcon />
           </button>
         </form>
       </div>

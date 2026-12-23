@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Breakdown, type Metrics } from "../lib/api";
 import { useLive, useThrottled } from "../lib/live";
 import { Link } from "../lib/router";
@@ -31,7 +31,7 @@ export function MetricsPage() {
     <main className="metrics">
       <div className="metrics-bar">
         <h1>How the rescue is going</h1>
-        <label className="field metrics-source">
+        <label className="metrics-source">
           <span>Conversations from</span>
           <select className="select" value={source} onChange={(e) => setSource(e.target.value)}>
             <option value="">Everywhere</option>
@@ -43,23 +43,29 @@ export function MetricsPage() {
       {!m ? !error && <p className="hint">Loading…</p> : m.conversations === 0 ? (
         <p className="hint">No conversations{source ? ` from ${label(SOURCE, source).toLowerCase()}` : ""} yet, so there is nothing to measure.</p>
       ) : (
-        <>
+        <div className="metrics-grid">
           <Funnel m={m} />
-          <NowStrip m={m} />
+          <NowPanel m={m} />
           <CostCompare m={m} />
-
-          <section className="metrics-cols">
-            <div className="panel">
-              <h2>Where they ended up</h2>
-              <Bars rows={m.byOutcome.map((o) => ({ key: o.key, n: o.n }))} total={m.conversations} name={(k) => label(OUTCOME, k === "open" ? null : k, "Still open")} unit="conversations" />
-            </div>
-            <Breakdowns title="By language" rows={m.byLanguage} name={(k) => label(LANGUAGE, k)} />
-            <Breakdowns title="By failure reason" rows={m.byReason} name={(k) => label(REASON, k)} />
-            <Breakdowns title="By brand" rows={m.byBrand} name={(k) => k} />
-          </section>
-        </>
+          <Panel title="Where they ended up">
+            <Bars rows={m.byOutcome.map((o) => ({ key: o.key, n: o.n }))} total={m.conversations} name={(k) => label(OUTCOME, k === "open" ? null : k, "Still open")} unit="conversations" />
+          </Panel>
+          <Breakdowns title="By failure reason" rows={m.byReason} name={(k) => label(REASON, k)} />
+          <Breakdowns title="By language" rows={m.byLanguage} name={(k) => label(LANGUAGE, k)} />
+          <Breakdowns title="By brand" rows={m.byBrand} name={(k) => k} />
+        </div>
       )}
     </main>
+  );
+}
+
+/** One boxed field of the report. Its body scrolls by itself if a list outgrows it. */
+function Panel({ title, area, children }: { title: string; area?: string; children: ReactNode }) {
+  return (
+    <section className="panel" data-area={area} aria-label={title}>
+      <h2>{title}</h2>
+      <div className="panel-body">{children}</div>
+    </section>
   );
 }
 
@@ -69,15 +75,15 @@ const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
 /** From the failed attempt to a fix the TMS confirmed: each step drawn against everything that came in. */
 function Funnel({ m }: { m: Metrics }) {
   const steps = [
-    { key: "in", n: m.conversations, name: "Failed deliveries taken in", note: "Every NDR from the TMS, demo and grader runs" },
+    { key: "in", n: m.conversations, name: "Failed deliveries taken in", note: "From the TMS, demo chats and grader runs" },
     { key: "contacted", n: m.contacted, name: "Customers messaged", note: m.contactedWithin30Pct === null ? "" : `${m.contactedWithin30Pct}% within 30 minutes of the failed attempt` },
-    { key: "rescued", n: m.rescued, name: "Rescued", note: "New slot, corrected address or prepaid, confirmed by the TMS" },
+    { key: "rescued", n: m.rescued, name: "Rescued", note: "New slot, new address or prepaid, confirmed by the TMS" },
   ];
   return (
-    <section className="funnel" aria-label="From failed attempt to rescue">
+    <Panel title="From failed attempt to rescue" area="funnel">
       <p className="funnel-lead">
         {m.rescuedPct === null ? "Nobody has been messaged yet." : (
-          <><strong>{m.rescuedPct}%</strong> of the customers we messaged had their delivery fixed.</>
+          <><strong>{m.rescuedPct}%</strong><span>of the customers we messaged had their delivery fixed</span></>
         )}
       </p>
       <ol className="funnel-steps">
@@ -92,30 +98,33 @@ function Funnel({ m }: { m: Metrics }) {
           );
         })}
       </ol>
-    </section>
+    </Panel>
   );
 }
 
-function NowStrip({ m }: { m: Metrics }) {
+function NowPanel({ m }: { m: Metrics }) {
+  const median = m.resolveMinutesMedian, p90 = m.resolveMinutesP90;
   return (
-    <section className="now-strip" aria-label="Right now">
-      <div className="now" data-alert={m.needsHuman > 0 || undefined}>
-        <p className="now-n"><span className="now-flag">{m.needsHuman}</span></p>
-        <p className="now-l">waiting for a person{m.needsHuman > 0 && <> <Link href="/console">open the desk</Link></>}</p>
+    <Panel title="Right now" area="now">
+      <div className="now-grid">
+        <div className="now" data-alert={m.needsHuman > 0 || undefined}>
+          <p className="now-n"><span className="now-flag">{m.needsHuman}</span></p>
+          <p className="now-l">waiting for a person{m.needsHuman > 0 && <>. <Link href="/console">Open the desk</Link></>}</p>
+        </div>
+        <div className="now">
+          <p className="now-n">{m.active}</p>
+          <p className="now-l">still talking to the agent</p>
+        </div>
+        <div className="now">
+          <p className="now-n now-time">{median === null ? "—" : fmtMin(median)}</p>
+          <p className="now-l">median from first message to fix{p90 !== null && median !== null && fmtMin(p90) !== fmtMin(median) && `; slowest tenth ${fmtMin(p90)} or more`}</p>
+        </div>
+        <div className="now">
+          <p className="now-n">{m.rto}</p>
+          <p className="now-l">returning to seller. {m.noReply} no reply, {m.optedOut} opted out</p>
+        </div>
       </div>
-      <div className="now">
-        <p className="now-n">{m.active}</p>
-        <p className="now-l">still talking to the agent</p>
-      </div>
-      <div className="now">
-        <p className="now-n">{m.resolveMinutesMedian === null ? "—" : fmtMin(m.resolveMinutesMedian)}</p>
-        <p className="now-l">median from first message to fix{m.resolveMinutesP90 !== null && m.resolveMinutesMedian !== null && fmtMin(m.resolveMinutesP90) !== fmtMin(m.resolveMinutesMedian) && `; the slowest tenth take ${fmtMin(m.resolveMinutesP90)} or more`}</p>
-      </div>
-      <div className="now">
-        <p className="now-n">{m.rto}</p>
-        <p className="now-l">returning to seller, {m.noReply} no reply, {m.optedOut} opted out</p>
-      </div>
-    </section>
+    </Panel>
   );
 }
 
@@ -125,8 +134,7 @@ function CostCompare({ m }: { m: Metrics }) {
   const scale = (n: number) => `${(100 * n) / RTO_HIGH_INR}%`;
   const over = per !== null && per > TARGET_INR;
   return (
-    <section className="panel cost" aria-label="What a rescue costs">
-      <h2>What a rescue costs, next to the return it saves</h2>
+    <Panel title="What a rescue costs, next to a return" area="cost">
       <div className="cost-rows">
         <div className="cost-row">
           <span className="c-name">Dobara, per rescued shipment</span>
@@ -145,12 +153,15 @@ function CostCompare({ m }: { m: Metrics }) {
           </span>
         </div>
       </div>
-      <p className="hint">
-        The thin line marks the {rupees(TARGET_INR)} target. In total {rupees(m.cost.totalInr, 2)}: {rupees(m.cost.llmInr, 2)} on the language model and {rupees(m.cost.channelInr, 2)} on {m.cost.messagesSent.toLocaleString("en-IN")} messages
-        at {rupees(m.cost.model.msgCostInr, 2)} plus {Math.round(m.cost.model.gstRate * 100)}% GST. Model budget used: ${m.llmBudget.spentUsd.toFixed(m.llmBudget.spentUsd < 0.1 ? 4 : 2)} of ${m.llmBudget.capUsd.toFixed(2)};
-        past the cap the agent falls back to rules and keeps working. Dollars at ₹{m.cost.model.usdInr}.
+      <dl className="cost-lines">
+        <dt>Messages, {m.cost.messagesSent.toLocaleString("en-IN")} at {rupees(m.cost.model.msgCostInr, 2)} plus {Math.round(m.cost.model.gstRate * 100)}% GST</dt><dd>{rupees(m.cost.channelInr, 2)}</dd>
+        <dt>Language model, at ₹{m.cost.model.usdInr} to the dollar</dt><dd>{rupees(m.cost.llmInr, 2)}</dd>
+        <dt>Total</dt><dd>{rupees(m.cost.totalInr, 2)}</dd>
+      </dl>
+      <p className="hint cost-note">
+        Dashed line: {rupees(TARGET_INR)} target. Model budget used: ${m.llmBudget.spentUsd.toFixed(m.llmBudget.spentUsd < 0.1 ? 4 : 2)} of ${m.llmBudget.capUsd.toFixed(2)}; past it the agent falls back to rules and keeps working.
       </p>
-    </section>
+    </Panel>
   );
 }
 
@@ -158,8 +169,7 @@ function CostCompare({ m }: { m: Metrics }) {
 function Breakdowns({ title, rows, name }: { title: string; rows: Breakdown[]; name: (k: string) => string }) {
   const max = Math.max(1, ...rows.map((r) => r.n));
   return (
-    <div className="panel">
-      <h2>{title}</h2>
+    <Panel title={title}>
       <p className="hint legend"><span className="key key-fill" aria-hidden="true" />Rescued <span className="key key-track" aria-hidden="true" />All conversations</p>
       <table className="bars">
         <thead className="sr-only"><tr><th>Group</th><th>Rescued of total</th><th>Chart</th></tr></thead>
@@ -180,7 +190,7 @@ function Breakdowns({ title, rows, name }: { title: string; rows: Breakdown[]; n
           })}
         </tbody>
       </table>
-    </div>
+    </Panel>
   );
 }
 

@@ -64,3 +64,7 @@ export function Bubble({ side, tail, who, text, at, tick, tone }: {
 export function Typing({ label }: { label: string }) {
   return <div className="wa-typing" role="status" aria-label={label}><span /><span /><span /></div>;
 }
+
+export const SendIcon = () => (
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z" fill="currentColor" /></svg>
+);

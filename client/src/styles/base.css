@@ -1,0 +1,127 @@
+/* Dobara: printed in carbon-copy blue and marker yellow, like the courier paperwork it works on. */
+@font-face { font-family: "Anek"; src: url("../assets/fonts/anek-latin.woff2") format("woff2"); font-weight: 400 800; font-stretch: 100% 125%; font-display: swap; }
+/* only the letters on the painted signs */
+@font-face { font-family: "Anek Signs"; src: url("../assets/fonts/anek-devanagari-signs.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  --ink: #1f3a93;
+  --ink-strong: #14245e;
+  --ink-soft: #5f7ccb;
+  --ink-wash: #e2e8f8;
+  --paper: #eef2fb;
+  --surface: #ffffff;
+  --text: #191e38;
+  --muted: #545d78;
+  --rule: #d5dcee;
+  --rule-strong: #aab7d8;
+  --marker: #f7dc2b;
+  --coral: #ee5f3d;
+  --rescued: #1e7a4f;
+  --rescued-wash: #dff1e7;
+  --rto: #b3261e;
+  --rto-wash: #fbe7e3;
+  --amber: #8f5300;
+  --wall: #e3e9f7;      /* chat wallpaper ground */
+  --out: #fdf0a6;       /* the customer's own words: highlighter yellow */
+
+  --font: "IBM Plex Sans", "IBM Plex Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
+  --sign: "Anek", "IBM Plex Sans", "IBM Plex Sans Devanagari", "Noto Sans Tamil", sans-serif;
+  /* type scale: 1.2 steps from 15px */
+  --t-xs: 0.8125rem;
+  --t-sm: 0.875rem;
+  --t-md: 0.9375rem;
+  --t-lg: 1.125rem;
+  --t-xl: 1.375rem;
+  --t-2xl: 1.75rem;
+  --t-3xl: 2.5rem;
+
+  --barcode: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 4px, currentColor 4px 5px, transparent 5px 8px, currentColor 8px 11px, transparent 11px 12px, currentColor 12px 13px, transparent 13px 17px);
+  color-scheme: light;
+}
+
+/* desk monitors: scale the whole interface up a step rather than leaving it small */
+@media (min-width: 1800px) and (min-height: 950px) { html { font-size: 18.500px; } }
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: var(--t-md);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { margin: 0; font-family: var(--sign); font-stretch: 112%; font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
+p { margin: 0; }
+a { color: var(--ink); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---- controls ------------------------------------------------------------ */
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--rule-strong); border-radius: 4px;
+  background: var(--surface); color: var(--text);
+  font-weight: 600; font-size: var(--t-sm); cursor: pointer; text-decoration: none;
+}
+.btn:hover { border-color: var(--ink); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+.btn-primary:hover { background: var(--ink-strong); }
+.btn-danger { color: var(--rto); border-color: #e2b4ae; }
+.btn-danger:hover { border-color: var(--rto); }
+.btn-quiet { border-color: transparent; background: transparent; color: var(--ink); padding: 0 8px; }
+.btn-quiet:hover { background: var(--ink-wash); border-color: transparent; }
+
+.field { display: grid; gap: 4px; }
+.field > span { font-size: var(--t-xs); color: var(--muted); font-weight: 500; }
+.input, .select, .textarea {
+  width: 100%; min-height: 36px; padding: 6px 10px;
+  border: 1px solid var(--rule-strong); border-radius: 4px; background: var(--surface);
+}
+.textarea { resize: vertical; min-height: 64px; }
+.input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px var(--ink-wash); }
+
+.error { color: var(--rto); font-size: var(--t-sm); }
+.hint { color: var(--muted); font-size: var(--t-sm); }
+
+/* the marker: drawn behind text like a highlighter stroke, slightly uneven */
+.marker {
+  background: linear-gradient(100deg, transparent 0.4em, var(--marker) 0.6em, var(--marker) calc(100% - 0.5em), transparent calc(100% - 0.3em));
+  background-size: 100% 70%; background-position: 0 60%; background-repeat: no-repeat;
+  padding: 0 0.3em; margin: 0 -0.3em;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+
+.barcode { display: inline-block; width: 96px; height: 24px; background: var(--barcode); flex: none; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-family: var(--sign); font-weight: 700; font-stretch: 118%; font-size: 1.375rem; line-height: 1; color: var(--ink-strong); text-decoration: none; }
+.page-brand { position: absolute; z-index: 5; top: 20px; left: clamp(16px, 3vw, 40px); }
+.btn-big { min-height: 48px; padding: 0 26px; font-size: 1rem; }
+
+/* ---- the street behind a page (scene/Backdrop) ---- */
+.backdrop { --u: calc(100dvh / 900); position: absolute; inset: 0; z-index: -1; overflow: hidden; background: linear-gradient(#bccdf3 0 16%, #cddaf7 16% 30%, #dfe8fb 30% 41%, #f3f0dc 41%); }
+.backdrop[data-night] { background: linear-gradient(#0e1a48 0 16%, #14245e 16% 30%, #1b2f78 30% 41%, #284196 41%); }
+.backdrop .world { right: 0; }
+.backdrop .tint, .backdrop .house-dusk { opacity: 0.5; }
+.backdrop-door { position: absolute; z-index: 5; left: calc(var(--u) * 1188); top: calc(var(--u) * 540); width: calc(var(--u) * 100); height: calc(var(--u) * 190); background: var(--ink); border: calc(var(--u) * 3) solid var(--ink-strong); }
+
+/* ---- a sheet of courier paperwork, pasted up: the bill you picked, grown to page size ---- */
+.sheet { position: relative; background: var(--surface); border-radius: 3px; box-shadow: 0 0 0 1.5px var(--ink-strong); overflow: hidden; }
+.sheet-band { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 0 clamp(16px, 2.4vw, 30px); font-weight: 600; font-size: var(--t-sm); color: var(--ink-strong); border-bottom: 1.5px solid var(--ink-strong); }
+.sheet-band-customer { background: var(--marker); }
+.sheet-band-desk { background: var(--ink); color: #fff; }
+
+::view-transition-group(customer), ::view-transition-group(desk) { animation-duration: 0.42s; animation-timing-function: cubic-bezier(0.3, 0.9, 0.3, 1); }
+::view-transition-old(customer), ::view-transition-new(customer), ::view-transition-old(desk), ::view-transition-new(desk) { height: 100%; width: 100%; object-fit: cover; object-position: 0 0; overflow: clip; }

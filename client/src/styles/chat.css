@@ -1,0 +1,103 @@
+/* ---- customer chat ------------------------------------------------------------
+   A messaging app the customer already knows how to use, in Dobara's own materials: ink-blue header and ticks,
+   their own words on highlighter yellow, our replies on white, over a wallpaper of the delivery itself. */
+
+.wa-stage { position: relative; isolation: isolate; overflow: hidden; height: 100dvh; display: grid; justify-items: center; align-items: center; }
+.wa-phone {
+  position: relative; height: 100%; width: 100%; overflow: hidden;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+  background: var(--wall) url("../assets/wallpaper.svg") 0 0 / 240px 240px;
+}
+/* on anything wider than a phone, the phone sits in the street */
+@media (min-width: 700px) {
+  .wa-stage > .wa-phone { width: 460px; height: calc(100dvh - 40px); border: 9px solid var(--ink-strong); border-radius: 34px; }
+}
+.wa-stage > .wa-phone, .try-phone > .wa-phone { view-transition-name: phone; }
+
+.wa-head {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+  padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+  background: var(--ink); color: #fff;
+}
+.wa-avatar {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--marker); color: var(--ink-strong); font-weight: 600; font-size: 1.125rem;
+}
+.wa-head-text { min-width: 0; }
+.wa-head h1 { font-size: 1.03rem; font-weight: 600; }
+.wa-head p { font-size: 0.78rem; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.wa-scroll {
+  overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px clamp(12px, 5%, 28px) 12px;
+  scrollbar-width: thin; scrollbar-color: rgba(22, 43, 112, 0.25) transparent;
+}
+
+.wa-day, .wa-note {
+  align-self: center; text-align: center; border-radius: 8px;
+  box-shadow: 0 1px 0.5px rgba(22, 43, 112, 0.12);
+}
+.wa-day { margin: 10px 0 4px; padding: 4px 12px; background: var(--surface); color: var(--muted); font-size: 0.75rem; font-weight: 500; }
+.wa-note { margin: 8px 0 4px; padding: 6px 12px; max-width: 36ch; background: var(--ink-wash); color: var(--ink-strong); font-size: 0.78rem; line-height: 1.45; }
+
+.wa-msg {
+  position: relative; max-width: min(80%, 430px);
+  padding: 6px 9px 7px 10px; border-radius: 10px;
+  background: var(--surface); box-shadow: 0 1px 0.5px rgba(22, 43, 112, 0.13);
+  font-size: 0.97rem; line-height: 1.42;
+}
+.wa-msg[data-side="in"] { align-self: flex-start; }
+.wa-msg[data-side="out"] { align-self: flex-end; background: var(--out); }
+.wa-msg[data-tail] { margin-top: 8px; }
+.wa-msg[data-tail]::before { content: ""; position: absolute; top: 0; width: 8px; height: 13px; background: inherit; }
+.wa-msg[data-side="in"][data-tail] { border-top-left-radius: 0; }
+.wa-msg[data-side="in"][data-tail]::before { left: -8px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.wa-msg[data-side="out"][data-tail] { border-top-right-radius: 0; }
+.wa-msg[data-side="out"][data-tail]::before { right: -8px; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.wa-msg p { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* room on the last line for the time, so short messages stay one line */
+.wa-meta-space { display: inline-block; width: 58px; }
+.wa-msg[data-side="out"] .wa-meta-space { width: 76px; }
+.wa-meta { position: absolute; right: 8px; bottom: 4px; display: inline-flex; align-items: center; gap: 3px; font-size: 0.6875rem; color: var(--muted); }
+.wa-tick { color: #8b94a6; }
+.wa-tick[data-tick="read"] { color: var(--ink); }
+.wa-who { display: block; font-size: 0.78rem; font-weight: 600; color: var(--ink); margin-bottom: 1px; }
+
+/* answers the agent is waiting for, one tap each */
+.wa-replies { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; max-width: min(80%, 430px); }
+.wa-replies button {
+  min-height: 38px; padding: 0 16px; border-radius: 19px; cursor: pointer;
+  border: 1px solid #c3cdea; background: var(--surface); color: var(--ink);
+  font-weight: 600; font-size: 0.9rem; box-shadow: 0 1px 0.5px rgba(22, 43, 112, 0.12);
+}
+.wa-replies button:hover { background: var(--ink-wash); }
+.wa-replies button:active { background: var(--ink); color: #fff; }
+
+.wa-typing {
+  position: relative; align-self: flex-start; margin-top: 8px;
+  display: inline-flex; gap: 4px; padding: 12px 14px; border-radius: 10px; border-top-left-radius: 0;
+  background: var(--surface); box-shadow: 0 1px 0.5px rgba(22, 43, 112, 0.13);
+}
+.wa-typing::before { content: ""; position: absolute; top: 0; left: -8px; width: 8px; height: 13px; background: inherit; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.wa-typing span { width: 7px; height: 7px; border-radius: 50%; background: #8b94a6; animation: blink 1.2s infinite; }
+.wa-typing span:nth-child(2) { animation-delay: 0.2s; }
+.wa-typing span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+
+.wa-error { padding: 6px 16px; font-size: var(--t-sm); color: var(--rto); background: var(--rto-wash); }
+.wa-compose { display: flex; align-items: flex-end; gap: 8px; padding: 6px 10px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+.wa-input {
+  flex: 1; min-height: 46px; max-height: 132px; resize: none; overflow-y: auto;
+  padding: 12px 18px; border: 0; border-radius: 23px; background: var(--surface);
+  font-size: 1rem; line-height: 22px; box-shadow: 0 1px 0.5px rgba(22, 43, 112, 0.13);
+}
+.wa-input:focus { outline: none; box-shadow: 0 0 0 2px var(--ink); }
+.wa-send {
+  flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0; cursor: pointer;
+  display: grid; place-items: center; background: var(--ink); color: #fff;
+}
+.wa-send:disabled { opacity: 0.55; cursor: default; }
+.wa-gone { place-content: center; gap: 12px; padding: 32px 28px; background: var(--surface); grid-template-rows: none; }
+.wa-gone h1 { font-size: var(--t-xl); }
+

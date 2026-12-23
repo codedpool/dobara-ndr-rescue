@@ -7,7 +7,12 @@ import "@fontsource/ibm-plex-sans-devanagari/devanagari-400.css";
 import "@fontsource/ibm-plex-sans-devanagari/devanagari-600.css";
 import "@fontsource/noto-sans-tamil/tamil-400.css";
 import "@fontsource/noto-sans-tamil/tamil-600.css";
-import "./styles.css";
+import "./styles/base.css";
+import "./styles/landing.css";
+import "./styles/try.css";
+import "./styles/chat.css";
+import "./styles/console.css";
+import "./styles/metrics.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

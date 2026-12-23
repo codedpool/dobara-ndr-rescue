@@ -1,10 +1,12 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Logo } from "../components/brand";
-import { Bubble, dayChip } from "../components/chat";
+import { Logo, Wordmark } from "../components/brand";
+import { Bubble, dayChip, SendIcon } from "../components/chat";
 import { api, ApiError, type ConversationDetail, type ConversationSummary } from "../lib/api";
 import { useLive, useThrottled } from "../lib/live";
 import { Link } from "../lib/router";
 import { ACTION, ago, clock, day, eventText, label, LANGUAGE, OUTCOME, REASON, rupees, SLOT, SOURCE, STATUS } from "../lib/words";
+import { Backdrop } from "../scene/Backdrop";
+import { Dog } from "../scene/cast";
 import { MetricsPage } from "./Metrics";
 
 // ---- shell -----------------------------------------------------------------------
@@ -22,7 +24,7 @@ export function ConsoleApp({ path }: { path: string }) {
     return () => clearInterval(t);
   }, []);
 
-  if (me === undefined) return null;
+  if (me === undefined) return <main className="login"><Backdrop night house /></main>;
   if (me === null) return <Login onIn={setMe} />;
 
   const onMetrics = path.startsWith("/console/metrics");
@@ -74,15 +76,15 @@ function Login({ onIn }: { onIn: (name: string) => void }) {
 
   return (
     <main className="login">
-      <form onSubmit={submit}>
-        <div className="login-band">
-          <Logo size={30} ground="#ffffff22" />
-          <div>
-            <h1>Dobara ops desk</h1>
-            <p>Failed deliveries the agent is working on, and the ones that need you.</p>
+      <Backdrop night house />
+      <Wordmark className="page-brand" />
+      <form className="sheet login-sheet" onSubmit={submit}>
+        <div className="sheet-band sheet-band-desk"><span>Desk copy</span><i className="barcode" aria-hidden="true" /></div>
+        <div className="sheet-body">
+          <div className="login-intro">
+            <h1>Sign in to the desk</h1>
+            <p>See the failed deliveries the agent is working on, and pick up the ones that need a person.</p>
           </div>
-        </div>
-        <div className="login-body">
           <label className="field">
             <span>Your name, shown on everything you do</span>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required maxLength={40} />
@@ -92,7 +94,7 @@ function Login({ onIn }: { onIn: (name: string) => void }) {
             <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
           </label>
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="btn btn-primary" disabled={busy || !name.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+          <button className="btn btn-primary btn-big" disabled={busy || !name.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
         </div>
       </form>
     </main>
@@ -241,6 +243,7 @@ function DeskEmpty({ items, me }: { items: ConversationSummary[] | null; me: str
   return (
     <div className="desk-empty">
       <div className="desk-empty-card">
+        <svg viewBox="-62 -56 134 64" width="150" height="72" aria-hidden="true"><Dog asleep={n === 0} awake={n > 0} /></svg>
         <h2>{n === 0 ? "Nothing is waiting for you" : n === 1 ? "1 conversation needs you" : `${n} conversations need you`}</h2>
         <p>
           {n === 0
@@ -269,7 +272,7 @@ function QueueList(p: {
         ) : (
           <>
             <p>No conversations yet. New failed deliveries from the TMS appear here within a minute.</p>
-            <Link className="btn" href="/">Start a demo chat</Link>
+            <Link className="btn" href="/try">Start a demo chat</Link>
           </>
         )}
       </div>
@@ -359,6 +362,7 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [phone, setPhone] = useState<string | null>(null);
+  const [pane, setPane] = useState<"chat" | "shipment">("chat"); // narrow screens show one at a time
 
   const load = useCallback(() => {
     api<ConversationDetail>(`/api/console/conversations/${id}`).then(
@@ -410,7 +414,11 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
   const who = mine ? "You are replying. The agent is paused." : someoneElse ? `${c.humanOwner} is replying` : closed ? "Opted out. Nobody can message them." : c.status === "active" ? "The agent is replying" : label(STATUS, c.status);
 
   return (
-    <div className="detail-body">
+    <div className="detail-body" data-pane={pane}>
+      <div className="pane-tabs segmented" role="group" aria-label="Show">
+        <button type="button" aria-pressed={pane === "chat"} onClick={() => setPane("chat")}>Conversation</button>
+        <button type="button" aria-pressed={pane === "shipment"} onClick={() => setPane("shipment")}>Shipment</button>
+      </div>
       <div className="transcript">
         <header className="desk-head">
           <Link className="btn btn-quiet desk-back" href="/console" aria-label="Back to the list">
@@ -426,7 +434,6 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
             {mine && <button className="btn" onClick={() => run(() => post("release"), "Handed back to the agent")}>Hand back to agent</button>}
           </div>
         </header>
-
         <div className="messages" aria-live="polite">
           <Messages d={d} first={first} />
           {!d.messages.length && (
@@ -652,7 +659,7 @@ function Composer({ onSend }: { onSend: (text: string) => Promise<void> }) {
         aria-label="Message to the customer"
       />
       <button className="wa-send" disabled={busy || !text.trim()} aria-label="Send">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87z" fill="currentColor" /></svg>
+        <SendIcon />
       </button>
     </form>
   );
