@@ -396,7 +396,7 @@ function shipmentAsResult(s: Shipment): Record<string, unknown> {
   };
 }
 
-function toPageNumber(v: number | string | null | undefined): number | null {
+export function toPageNumber(v: number | string | null | undefined): number | null {
   if (v === null || v === undefined) return null;
   if (typeof v === "number") return v;
   const direct = Number(v);

@@ -47,7 +47,8 @@ nothing polls and no reminders go out; they catch up on wake, because reminders 
 
 **What the service already does:**
 - **Retries.** Every call retries up to 5 times with jittered backoff, and honours `Retry-After` on a 429.
-- **Priority for customers.** Live customer turns jump the queue ahead of polling.
+- **Priority for customers.** Live customer turns jump the queue ahead of polling, and 8 of the 26 requests a minute are
+  kept for them.
 - **Deadline.** A turn that can't finish its TMS work within 25 s tells the customer a person will follow up.
   The conversation goes to the console as **Needs a person**, with the reason.
 - **No double writes.** A write whose response was lost is checked by reading the shipment back, never blindly
@@ -206,7 +207,7 @@ update conversations set tms_api_key = '<new key>', tms_key_hash = '<new hash>',
 where tms_key_hash = '<old hash>' and status = 'active';
 ```
 
-Inbox rows and the poll cursor are tracked per key hash. The new key starts polling from page 1, and inbox entries
+Inbox rows are tracked per key hash. The new key starts polling afresh, and inbox entries
 are unique by NDR id, so nothing gets a second conversation.
 
 ## Replay NDRs
@@ -224,8 +225,8 @@ select ndr_id, awb, attempts, last_error from ndr_inbox where status = 'failed' 
   update ndr_inbox set status = 'new', attempts = 0, claimed_until = null, last_error = null where status = 'failed';
   ```
 - **`skipped`** means the shipment was no longer an NDR, or the customer had opted out. That is correct; leave it.
-- **NDRs missing entirely:** the poller walks every page from page 1 on every pass, so a missed NDR shows up on the
-  next poll as long as the TMS still lists it as open.
+- **NDRs missing entirely:** every poll reads the newest page and two older ones, so a missed NDR shows up within about 20 minutes
+  as long as the TMS still lists it as open.
 
 ## Restarts and crashes
 

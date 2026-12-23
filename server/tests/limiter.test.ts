@@ -54,4 +54,17 @@ describe("SlidingWindowLimiter", () => {
     );
     expect(peak).toBe(2);
   });
+
+  it("keeps slots free for customers however much background work is waiting", async () => {
+    const l = new SlidingWindowLimiter(20, 800, 20); // 6 of 20 are kept for chats
+    let background = 0;
+    const polls = Array.from({ length: 30 }, (_, i) => l.schedule(async () => void background++, i % 2 ? Priority.poll : Priority.reconcile));
+    await sleep(50);
+    expect(background).toBe(14);
+    const t0 = Date.now();
+    await Promise.all(Array.from({ length: 6 }, () => l.schedule(async () => {}, Priority.chat)));
+    expect(Date.now() - t0).toBeLessThan(200);
+    await Promise.all(polls); // and the rest still runs once the window moves on
+    expect(background).toBe(30);
+  });
 });

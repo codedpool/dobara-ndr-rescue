@@ -137,7 +137,7 @@ export class FakeTms {
 
     if (req.method === "GET" && resource === "ndr") {
       const page = Number(url.searchParams.get("page") ?? 1);
-      const perPage = Number(url.searchParams.get("per_page") ?? 50);
+      const perPage = Math.min(50, Number(url.searchParams.get("per_page") ?? 50)); // the real one never returns more than 50
       const wantAwb = url.searchParams.get("awb");
       const all = [...this.ships.values()].filter((s) => !wantAwb || s.awb === wantAwb);
       const slice = all.slice((page - 1) * perPage, page * perPage).map((s) => ({

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Orchestrator } from "../src/agent/orchestrator.js";
 import { MemoryStore } from "../src/store/memory.js";
 import { TmsClient } from "../src/tms/client.js";
@@ -89,5 +89,33 @@ describe("NDR intake", () => {
     await store.enqueueNdrs([{ ndrId: "X1", tmsKeyHash: keyHash("someone-else"), awb: "AWB0001", payload: {} }]);
     await ing.drain();
     expect((await store.inboxCounts()).failed).toBe(1);
+  });
+});
+
+describe("polling a long list", () => {
+  it("finds a new NDR at the end at once, in a handful of requests, and still gets round to every old one", async () => {
+    const long = new FakeTms(620); // 13 pages
+    await long.start();
+    try {
+      const store = new MemoryStore();
+      const key = "long-list-key";
+      const c = new TmsClient({ baseUrl: long.baseUrl, apiKey: key, ratePerMin: 10_000, windowMs: 1000, timeoutMs: 2000, baseDelayMs: 1, maxDelayMs: 5 });
+      const now = new Date("2026-12-22T05:00:00Z");
+      const orch = new Orchestrator({ store, tmsFor: () => c, now: () => now });
+      const ing = new Ingestor({ store, orch, tmsFor: () => c, keys: [key], maxNewPerCycle: 100, now: () => now });
+      const seen = async () => Object.values(await store.inboxCounts()).reduce((a, b) => a + b, 0);
+      for (let i = 0; i < 12 && (await seen()) < 620; i++) await ing.poll();
+      expect(await seen()).toBe(620);
+
+      await c.createSandboxNdr({ reason_code: "CUSTOMER_NOT_REACHABLE" }, "long-list-1");
+      const list = vi.spyOn(c, "listNdr");
+      expect((await ing.poll()).enqueued).toBe(1);
+      expect(list.mock.calls.length).toBeLessThanOrEqual(5);
+      list.mockClear();
+      expect((await ing.poll()).enqueued).toBe(0);
+      expect(list.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      await long.stop();
+    }
   });
 });

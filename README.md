@@ -18,7 +18,7 @@ console shows every conversation live and lets a person take over.
 | Brief | How |
 |---|---|
 | **M1 Discovery** | [docs/discovery.md](docs/discovery.md): users, success metrics with targets, scope, decisions, risks, week-1 plan |
-| **M2 TMS integration** | Polls open NDRs into an idempotent inbox; 26 req/min per key with priority lanes so live chats go first; retries with backoff and `Retry-After`; typed responses |
+| **M2 TMS integration** | Polls open NDRs into an idempotent inbox; 26 req/min per key, 8 of them reserved for live chats; retries with backoff and `Retry-After`; typed responses |
 | **M3 Conversation agent** | Opener per failure reason in the customer's language; collects slot, address (house, landmark, serviceable pincode), prepaid or return; confirms back before acting; one reminder, one voice call, then ops; polite close on refusal or abuse |
 | **M4 Write-back** | Every write: look at the shipment first, record intent, send with an idempotency key, settle a lost response by reading the shipment back, reconcile leftovers. Never writes over a return |
 | **M5 Ops console** | Live queue with filters, transcript, shipment timeline, TMS writes; take over and reply as support; human actions through the same rules; metrics with cost per rescued shipment |
@@ -117,7 +117,7 @@ docker run --env-file .env -p 8080:8080 dobara
 ### Tests and evals
 
 ```bash
-npm test                                         # 416 tests, no network
+npm test                                         # 418 tests, no network
 npm run typecheck
 PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
 

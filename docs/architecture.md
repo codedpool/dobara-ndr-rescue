@@ -48,9 +48,10 @@ flowchart LR
 
 ## Life of an NDR
 
-1. **Poll.** Every 60 s the poller walks `GET /v1/ndr?status=open` from page 1 for each key. Each NDR goes into
-   `ndr_inbox` keyed on `ndr_id`, so the same NDR seen twice is a no-op. Polling runs in the lowest-priority
-   lane, so it never takes a request slot from a customer who is mid-conversation.
+1. **Poll.** The TMS returns 50 rows a page whatever we ask for, oldest first. With 2,000 open NDRs a full walk is over
+   40 requests, more than a minute's allowance. So every 60 s the poller reads the last page, where new NDRs land, goes
+   back from there while it keeps finding new ones, and re-reads two older pages in turn. Each NDR goes into `ndr_inbox`
+   keyed on `ndr_id`, so the same NDR seen twice is a no-op.
 2. **Drain.** Every 5 s the drain claims up to 10 inbox rows with `FOR UPDATE SKIP LOCKED` and a lease. If the
    process dies mid-claim, the rows come back after the lease. One poll takes in at most 20 new NDRs
    (`POLL_MAX_NEW_PER_CYCLE`), so a 2,000-row backlog doesn't become 2,000 messages at once.
@@ -64,9 +65,9 @@ flowchart LR
    never called.
 
 **How fast it can contact people.** Every new NDR costs one shipment read before the first message, because the TMS
-list doesn't say whether the customer has opted out. At 26 requests a minute the ceiling is about 780 customers in 30
-minutes, and the poller's default of 20 new NDRs a minute makes it 600, which leaves room for live chats. An
-`opted_out` field in the NDR list would remove that read; it is the first thing to ask the TMS team for.
+list doesn't say whether the customer has opted out. Background work may use 18 of our 26 requests a minute; after
+polling, that is about 14 new customers a minute, or 400 in 30 minutes, per TMS key. An `opted_out` field in the NDR
+list would remove that read; it is the first thing to ask the TMS team for.
 
 The grader's hook `POST /api/eval/conversations` skips steps 1–2. It reads the NDR with the key it is given and
 starts the conversation directly. A retried start for a conversation nobody has replied to yet returns the same
@@ -186,7 +187,8 @@ double booking.
 
 ### Talking to a flaky, rate-limited TMS
 
-- 26 requests per rolling minute per key (the limit is 30), shared by every caller of that key in the process.
+- 26 requests per rolling minute per key (the limit is 30), shared by every caller of that key in the process. 8 of the
+  26 are kept for live conversations: going first in the queue is no use if polling has already spent the minute.
 - Retries: up to 5 attempts, full-jitter exponential backoff (250 ms base, 8 s cap). A 429's `Retry-After` is
   honoured exactly.
 - Deadlines: every request carries the turn's deadline. A request still queued for a rate-limit slot when the
@@ -263,7 +265,7 @@ Postgres via Drizzle; migrations run at startup. All tables are in [schema.ts](.
 | Table | Holds |
 |---|---|
 | `ndr_inbox` | Every NDR seen, keyed by `ndr_id`; claim status and lease |
-| `poll_cursor` | Paging position per TMS key (by hash) |
+| `poll_cursor` | Not used at present: the poller keeps its place in memory, since losing it costs nothing |
 | `conversations` | One per NDR contact: dialogue state (JSON), status, outcome, language, takeover lease, reminder due time |
 | `messages` | Transcript: customer, bot, support |
 | `timeline_events` | Everything that happened to a shipment, in order; shown in the console |
@@ -313,11 +315,11 @@ only ever use the key's hash.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 416): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 418): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
 - **Load test** ([load.test.ts](../server/tests/load.test.ts)): 2,000 NDRs through a TMS that fails and loses
-  responses. In the last run, 3,146 requests met 477 injected faults; all 300 customers who replied were booked, none
+  responses. In the last run, 3,160 requests met 479 injected faults; all 300 customers who replied were booked, none
   twice.
 - **Kill test** ([crash.test.ts](../server/tests/crash.test.ts)): described above.
 - **Conversation evals** ([server/scripts/eval.ts](../server/scripts/eval.ts)) replay scripted conversations

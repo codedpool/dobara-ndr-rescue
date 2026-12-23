@@ -1,7 +1,7 @@
 import type { Orchestrator } from "../agent/orchestrator.js";
 import { logger } from "../lib/logger.js";
 import type { Store } from "../store/types.js";
-import type { TmsClient } from "../tms/client.js";
+import { toPageNumber, type TmsClient } from "../tms/client.js";
 import { keyHash } from "../tms/factory.js";
 import { Priority } from "../tms/limiter.js";
 import { ndrEventSchema } from "../tms/types.js";
@@ -16,6 +16,8 @@ export interface IngestorDeps {
 }
 
 const LEASE_MS = 2 * 60_000;
+/** Older pages re-read per poll: 40 pages come round about every 20 minutes. */
+const SWEEP_PAGES = 2;
 
 /**
  * NDR intake. Polling only writes to the inbox (idempotent on the NDR id); a separate drain step turns
@@ -23,27 +25,66 @@ const LEASE_MS = 2 * 60_000;
  */
 export class Ingestor {
   private readonly byHash: Map<string, string>;
+  /** Per key: the last page, how many rows a page holds, and the next older page to re-read. Safe to lose. */
+  private readonly place = new Map<string, { last: number; size: number; sweep: number }>();
   constructor(private readonly d: IngestorDeps) {
     this.byHash = new Map(d.keys.map((k) => [keyHash(k), k]));
   }
 
-  /** Look for new open NDRs. Walks the list from the start each time, so a shrinking list never skips rows. */
+  /**
+   * Look for new open NDRs. The TMS returns 50 rows a page whatever we ask for, oldest first, so with 2,000 open NDRs
+   * a full walk is 40 requests, more than a minute's allowance. New ones land at the end: every poll reads the last
+   * page (and back from there while it keeps finding new rows), then re-reads a few older pages in turn, so nothing is
+   * missed if a row ever turns up out of order.
+   */
   async poll(): Promise<{ fetched: number; enqueued: number }> {
     let fetched = 0;
     let enqueued = 0;
     for (const key of this.d.keys) {
       const tms = this.d.tmsFor(key);
       const h = keyHash(key);
+      const at = this.place.get(h) ?? { last: 1, size: 50, sweep: 1 };
+      this.place.set(h, at);
       let room = this.d.maxNewPerCycle;
-      for await (const { items } of tms.iterateNdr({ status: "open", perPage: 500, priority: Priority.poll })) {
-        fetched += items.length;
-        const known = await this.d.store.knownNdrIds(items.map((i) => i.ndr_id));
-        const fresh = items.filter((i) => !known.has(i.ndr_id)).slice(0, room);
-        if (fresh.length) {
-          enqueued += await this.d.store.enqueueNdrs(fresh.map((i) => ({ ndrId: i.ndr_id, tmsKeyHash: h, awb: i.awb, payload: i as Record<string, unknown> })));
-          room -= fresh.length;
+      const read = async (page: number) => {
+        const res = await tms.listNdr({ status: "open", page, priority: Priority.poll });
+        fetched += res.data.length;
+        if (toPageNumber(res.next_page) !== null && res.data.length) at.size = res.data.length;
+        const known = await this.d.store.knownNdrIds(res.data.map((i) => i.ndr_id));
+        const fresh = res.data.filter((i) => !known.has(i.ndr_id));
+        const take = fresh.slice(0, room);
+        if (take.length) {
+          enqueued += await this.d.store.enqueueNdrs(take.map((i) => ({ ndrId: i.ndr_id, tmsKeyHash: h, awb: i.awb, payload: i as Record<string, unknown> })));
+          room -= take.length;
         }
-        if (room <= 0) break;
+        return { res, fresh: fresh.length, left: fresh.length - take.length };
+      };
+
+      // the end of the list, following it as it grows
+      const done = new Set<number>();
+      let page = at.last;
+      let first = await read(page);
+      done.add(page);
+      const total = first.res.total;
+      const last = total !== undefined ? Math.max(1, Math.ceil(total / at.size)) : at.last;
+      if (last !== page) { page = last; if (room > 0) { first = await read(page); done.add(page); } }
+      at.last = last;
+      for (let p = page - 1; p >= 1 && room > 0 && first.fresh > 0; p--) {
+        if (done.has(p)) continue;
+        first = await read(p);
+        done.add(p);
+      }
+
+      // a few older pages, picking up where the last poll stopped
+      for (let n = 0; n < SWEEP_PAGES && room > 0; n++) {
+        if (at.sweep > last && total !== undefined) at.sweep = 1;
+        if (done.has(at.sweep)) { at.sweep++; continue; }
+        const r = await read(at.sweep);
+        done.add(at.sweep);
+        if (r.left > 0) break; // come back for the rest of this page
+        const next = toPageNumber(r.res.next_page);
+        at.sweep = next ?? 1;
+        if (next === null) break;
       }
     }
     if (enqueued) logger.info({ fetched, enqueued }, "new NDRs queued");

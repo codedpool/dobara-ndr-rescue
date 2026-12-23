@@ -4,6 +4,9 @@
  * At most `cap` tasks start in any rolling `windowMs`, and at most
  * `maxConcurrent` run at once. Lower priority number runs first
  * (0 = live chat writes, 1 = reconciler, 2 = background polling).
+ *
+ * Going first in the queue is not enough: if background work has already used the whole window, a customer waits up
+ * to a minute for a slot. So `reserve` starts in every window are kept for lane 0 and nothing else can take them.
  */
 export const Priority = { chat: 0, reconcile: 1, poll: 2 } as const;
 
@@ -16,7 +19,7 @@ type Job = {
 };
 
 export class SlidingWindowLimiter {
-  private stamps: number[] = [];
+  private stamps: { at: number; background: boolean }[] = [];
   private queue: Job[] = [];
   private seq = 0;
   private inflight = 0;
@@ -28,6 +31,7 @@ export class SlidingWindowLimiter {
     private readonly windowMs = 60_000,
     private readonly maxConcurrent = 4,
     private readonly now: () => number = () => Date.now(),
+    private readonly reserve = cap >= 10 ? Math.ceil(cap * 0.3) : 0,
   ) {
     if (cap < 1) throw new Error("cap must be >= 1");
   }
@@ -54,7 +58,8 @@ export class SlidingWindowLimiter {
       this.timer = null;
     }
     const t = this.now();
-    this.stamps = this.stamps.filter((s) => s > t - this.windowMs);
+    this.stamps = this.stamps.filter((s) => s.at > t - this.windowMs);
+    const backgroundFull = () => this.stamps.filter((s) => s.background).length >= this.cap - this.reserve;
 
     while (this.queue.length && t >= this.pausedUntil && this.stamps.length < this.cap && this.inflight < this.maxConcurrent) {
       let best = 0;
@@ -63,8 +68,10 @@ export class SlidingWindowLimiter {
         const b = this.queue[best]!;
         if (a.priority < b.priority || (a.priority === b.priority && a.seq < b.seq)) best = i;
       }
+      const background = this.queue[best]!.priority > Priority.chat;
+      if (background && backgroundFull()) break; // the best job is background, so no chat job is waiting
       const job = this.queue.splice(best, 1)[0]!;
-      this.stamps.push(t);
+      this.stamps.push({ at: t, background });
       this.inflight++;
       job
         .run()
@@ -77,7 +84,8 @@ export class SlidingWindowLimiter {
 
     if (this.queue.length && this.inflight < this.maxConcurrent) {
       let wait = Math.max(this.pausedUntil - t, 0);
-      if (this.stamps.length >= this.cap) wait = Math.max(wait, this.stamps[0]! + this.windowMs - t);
+      if (this.stamps.length >= this.cap) wait = Math.max(wait, this.stamps[0]!.at + this.windowMs - t);
+      else if (backgroundFull()) wait = Math.max(wait, this.stamps.find((s) => s.background)!.at + this.windowMs - t);
       this.timer = setTimeout(this.pump, Math.max(wait, 1));
     }
   };
