@@ -8,7 +8,7 @@ import { useLive, useThrottled } from "../lib/live";
 import { Link } from "../lib/router";
 import { ACTION, ago, callEnd, clock, day, eventText, label, LANGUAGE, OUTCOME, REASON, rupees, SLOT, SOURCE, STATUS, talkTime } from "../lib/words";
 import { Backdrop } from "../scene/Backdrop";
-import { Dog } from "../scene/cast";
+import { ReasonPicture } from "../scene/Vignettes";
 import { BrandsPage } from "./Brands";
 import { MetricsPage } from "./Metrics";
 
@@ -27,7 +27,7 @@ export function ConsoleApp({ path }: { path: string }) {
     return () => clearInterval(t);
   }, []);
 
-  if (me === undefined) return <main className="login"><Backdrop night house /></main>;
+  if (me === undefined) return <main className="login"><Backdrop scene="chat" /></main>;
   if (me === null) return <Login onIn={setMe} />;
 
   const onMetrics = path.startsWith("/console/metrics");
@@ -42,14 +42,14 @@ export function ConsoleApp({ path }: { path: string }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <Link className="wordmark" href="/console"><Logo size={26} ground="transparent" /><span className="wm-text">Dobara</span></Link>
+        <Link className="wordmark" href="/console" aria-label="Dobara, conversations"><Logo size={28} ground="transparent" /><span className="wm-text">Dobara</span></Link>
         <nav className="tabs" aria-label="Console">
           <Link className="tab" href="/console" aria-current={!onMetrics && !onBrands ? "page" : undefined}>Conversations</Link>
           <Link className="tab" href="/console/metrics" aria-current={onMetrics ? "page" : undefined}>Metrics</Link>
           <Link className="tab" href="/console/brands" aria-current={onBrands ? "page" : undefined}>Brands</Link>
         </nav>
         <div className="me">
-          <span className="me-name" title={`Signed in as ${me}`}><span className="me-initial" aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>{me}</span>
+          <span className="me-name" title={`Signed in as ${me}`}>{me}</span>
           <button className="btn btn-onink" onClick={logout}>Sign out</button>
         </div>
       </header>
@@ -81,15 +81,12 @@ function Login({ onIn }: { onIn: (name: string) => void }) {
 
   return (
     <main className="login">
-      <Backdrop night house />
+      <Backdrop scene="chat" />
       <Wordmark className="page-brand" />
       <form className="sheet login-sheet" onSubmit={submit}>
-        <div className="sheet-band sheet-band-desk"><span>Desk copy</span><i className="barcode" aria-hidden="true" /></div>
+        <div className="sheet-band sheet-band-desk"><span>For the ops team</span><i className="barcode" aria-hidden="true" /></div>
         <div className="sheet-body">
-          <div className="login-intro">
-            <h1>Sign in to the desk</h1>
-            <p>See the failed deliveries the agent is working on, and pick up the ones that need a person.</p>
-          </div>
+          <h1>Sign in to the desk</h1>
           <label className="field">
             <span>Your name, shown on everything you do</span>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required maxLength={40} />
@@ -123,11 +120,12 @@ const MAX_ROWS = 500;
 const NO_FILTERS: Filters = { status: "", reason: "", language: "", source: "", q: "" };
 
 /** Where a conversation sits in the queue: what, if anything, it needs from the desk. */
-type Group = "mine" | "needs" | "talking" | "waiting" | "done";
+type Group = "mine" | "needs" | "other" | "talking" | "waiting" | "done";
 
 const GROUPS: { key: Group; title: string; note: string }[] = [
-  { key: "mine", title: "With you", note: "The agent stays quiet until you hand these back." },
-  { key: "needs", title: "Needs a person", note: "The agent stopped and asked for help." },
+  { key: "mine", title: "With you", note: "" },
+  { key: "needs", title: "Needs a person", note: "" },
+  { key: "other", title: "With a colleague", note: "" },
   { key: "talking", title: "Agent is talking", note: "" },
   { key: "waiting", title: "Not messaged yet", note: "Held for quiet hours (9 pm to 7 am) or queued." },
   { key: "done", title: "Finished", note: "" },
@@ -139,10 +137,16 @@ const sentence = (s: string | null) => (s ? s.charAt(0).toUpperCase() + s.slice(
 const leaseLive = (c: Pick<ConversationSummary, "mode" | "leaseUntil">) =>
   c.mode === "human" && c.leaseUntil !== null && new Date(c.leaseUntil).getTime() > Date.now();
 
+/**
+ * Unsolved, and nobody has it. A hand-off that somebody took over and then left (the hold on it runs out) counts too:
+ * it is not finished until the delivery is fixed or a person marks it done.
+ */
+const needsPerson = (c: Pick<ConversationSummary, "mode" | "leaseUntil" | "status" | "needsHuman">) =>
+  !leaseLive(c) && (c.status === "handed_off" || c.status === "no_reply" || (c.status === "active" && c.needsHuman));
+
 function groupOf(c: ConversationSummary, me: string): Group {
-  if (leaseLive(c) && c.humanOwner === me) return "mine";
-  const finished = c.status === "resolved" || c.status === "closed" || c.status === "opted_out";
-  if (c.needsHuman && !finished) return "needs";
+  if (leaseLive(c)) return c.humanOwner === me ? "mine" : "other";
+  if (needsPerson(c)) return "needs";
   if (c.status === "active" && !c.firstContactAt) return "waiting";
   if (c.status === "active") return "talking";
   return "done";
@@ -213,8 +217,8 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
       <section className="queue" aria-label="Conversations">
         <div className="filters">
           <div className="search-row">
-            <input className="input search" type="search" placeholder="Search name, AWB or brand" value={filters.q} onChange={(e) => set("q", e.target.value)} aria-label="Search by name, AWB or brand" />
-            <button type="button" className="btn filter-toggle" aria-expanded={showFilters} aria-controls="queue-filters" onClick={() => setShowFilters((v) => !v)}>
+            <input className="input search" type="search" placeholder="Name, AWB or brand" value={filters.q} onChange={(e) => set("q", e.target.value)} aria-label="Search by name, AWB or brand" />
+            <button type="button" className="btn btn-quiet filter-toggle" aria-expanded={showFilters} aria-controls="queue-filters" onClick={() => setShowFilters((v) => !v)}>
               Filters{narrowed > 0 && <span className="count-badge">{narrowed}</span>}
             </button>
           </div>
@@ -239,7 +243,7 @@ function Desk({ me, selected, tick }: { me: string; selected: string | null; tic
               {filtered && <button type="button" className="btn btn-quiet" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>}
             </div>
           )}
-          <p className="live-dot" data-on={live}>{live ? "Live: new messages appear as they arrive" : "Reconnecting to live updates…"}</p>
+          {!live && <p className="live-off">Reconnecting to live updates…</p>}
         </div>
         <QueueList items={items} error={listError} me={me} selected={selected} filtered={filtered} folded={folded} onToggle={toggle} onClear={() => setFilters(NO_FILTERS)} tick={tick}
           more={hasMore ? (rows < MAX_ROWS ? () => setRows((n) => Math.min(MAX_ROWS, n + PAGE)) : "full") : null} />
@@ -261,15 +265,9 @@ function DeskEmpty({ items, me }: { items: ConversationSummary[] | null; me: str
   const n = (counts.get("needs") ?? 0) + (counts.get("mine") ?? 0);
   return (
     <div className="desk-empty">
-      <div className="desk-empty-card">
-        <svg viewBox="-62 -56 134 64" width="150" height="72" aria-hidden="true"><Dog asleep={n === 0} awake={n > 0} /></svg>
-        <h2>{n === 0 ? "Nothing is waiting for you" : n === 1 ? "1 conversation needs you" : `${n} conversations need you`}</h2>
-        <p>
-          {n === 0
-            ? "The agent is handling everything in the list. Open any conversation to read it, take over, or fix the shipment yourself."
-            : `${n === 1 ? "It is" : "They are"} at the top of the list. Open ${n === 1 ? "it" : "one"} to read what happened, take over the chat, or fix the shipment yourself.`}
-        </p>
-      </div>
+      <Backdrop scene={n === 0 ? "quiet" : "waiting"} />
+      <h2>{!items ? "" : n === 0 ? "Nothing is waiting for you." : n === 1 ? "1 customer is waiting for you." : `${n} customers are waiting for you.`}</h2>
+      {items && <p>{n === 0 ? "The agent is handling everything. Open any conversation to read along." : `${n === 1 ? "It is" : "They are"} at the top of the list.`}</p>}
     </div>
   );
 }
@@ -338,32 +336,18 @@ function QueueList(p: {
 function Row({ c, group, me, selected }: { c: ConversationSummary; group: Group; me: string; selected: boolean }) {
   const someoneElse = leaseLive(c) && c.humanOwner !== me ? c.humanOwner : null;
   const tone = group === "done" ? (c.outcome === "rto" ? "rto" : c.outcome && ["reattempt", "address_update", "prepaid"].includes(c.outcome) ? "rescued" : "closed") : group;
-  const snippet = c.lastMessage
-    ? `${c.lastMessage.role === "customer" ? "" : c.lastMessage.role === "human" ? "Ops: " : "Agent: "}${c.lastMessage.text}`
-    : "No messages yet";
+  const snippet = c.lastMessage ? `${c.lastMessage.role === "customer" ? "" : c.lastMessage.role === "human" ? "Ops: " : "Agent: "}${c.lastMessage.text}` : "No messages yet";
+  const line = someoneElse ? `${someoneElse} is replying`
+    : group === "needs" ? sentence(c.needsHumanReason) ?? "Needs a person"
+    : group === "done" ? (c.outcome ? label(OUTCOME, c.outcome) : label(STATUS, c.status))
+    : group === "waiting" ? `${label(REASON, c.reason)}${c.slaBreached ? ", over 30 min" : ""}` : snippet;
   return (
     <li className="queue-item">
-      <Link href={`/console/c/${c.id}`} aria-current={selected ? "true" : undefined}>
-        <span className="q-avatar" data-tone={tone} aria-hidden="true">{c.customerName.slice(0, 1).toUpperCase()}</span>
-        <span className="q-main">
-          <span className="q-line1">
-            <span className="q-name">{c.customerName}</span>
-            <span className="q-age">{ago(c.lastMessageAt ?? c.startedAt)}</span>
-          </span>
-          {group === "needs" && <span className="q-flag"><span className="marker">{sentence(c.needsHumanReason) ?? "Needs a person"}</span></span>}
-          {someoneElse && <span className="q-flag q-owner">{someoneElse} is replying</span>}
-          {group === "done" ? (
-            <span className="q-outcome" data-tone={tone}>{c.outcome ? label(OUTCOME, c.outcome) : label(STATUS, c.status)}</span>
-          ) : (
-            <span className="q-snippet" data-from={c.lastMessage?.role ?? "none"}>{snippet}</span>
-          )}
-          <span className="q-meta">
-            <span>{label(REASON, c.reason)}</span>
-            <span>{c.awb}</span>
-            {c.language && <span>{label(LANGUAGE, c.language)}</span>}
-            {group === "waiting" && c.slaBreached && <span className="q-late">Over 30 min</span>}
-          </span>
-        </span>
+      <Link href={`/console/c/${c.id}`} aria-current={selected ? "true" : undefined} title={`${c.awb}, ${c.brand}. ${label(REASON, c.reason)}`}>
+        <ReasonPicture reason={c.reason} />
+        <span className="q-name">{c.customerName}</span>
+        <span className="q-age">{ago(c.lastMessageAt ?? c.startedAt)}</span>
+        <span className="q-line" data-tone={tone} data-from={c.lastMessage?.role ?? "none"}>{line}</span>
       </Link>
     </li>
   );
@@ -442,7 +426,7 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
   };
 
   const ringing = d.calls.find((k) => k.status === "ringing" || k.status === "in_progress");
-  const who = ringing?.status === "in_progress" ? `The agent is on the phone with ${first}` : mine ? "You are replying. The agent is paused." : someoneElse ? `${c.humanOwner} is replying` : closed ? "Opted out. Nobody can message them." : c.status === "active" ? "The agent is replying" : label(STATUS, c.status);
+  const who = ringing?.status === "in_progress" ? `The agent is on the phone with ${first}` : mine ? "You are replying. The agent is paused." : someoneElse ? `${c.humanOwner} is replying` : closed ? "Opted out. Nobody can message them." : needsPerson(c) ? "Waiting for a person" : c.status === "active" ? "The agent is replying" : label(STATUS, c.status);
 
   return (
     <div className="detail-body" data-pane={pane}>
@@ -455,25 +439,21 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
           <Link className="btn btn-quiet desk-back" href="/console" aria-label="Back to the list">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </Link>
-          <span className="q-avatar" data-tone={mine ? "mine" : c.needsHuman ? "needs" : "talking"} aria-hidden="true">{c.customerName.slice(0, 1).toUpperCase()}</span>
           <div className="desk-head-text">
             <h1>{c.customerName}</h1>
             <p data-mode={mine ? "mine" : someoneElse ? "other" : "bot"}>{who}</p>
           </div>
           <div className="actions">
             {ringing ? <span className="calling" role="status"><PhoneIcon size={14} />{ringing.status === "ringing" ? "Ringing…" : "On the call"}</span>
-              : d.canCall && !someoneElse && <button className="btn btn-quiet" onClick={() => run(() => post("call"), `Calling ${first}. The agent does the talking; the words appear here.`)} title={`The agent rings ${first} and settles it by voice`}><PhoneIcon size={14} /> Have the agent call</button>}
+              : d.canCall && !someoneElse && <button className="btn btn-quiet" onClick={() => run(() => post("call"), `Calling ${first}. The agent does the talking; the words appear here.`)} title={`The agent rings ${first} and settles it by voice`}>Have the agent call</button>}
             <button className="btn btn-quiet" onClick={openChat} title="Opens the customer's view in a new tab (logged)">Customer view</button>
-            {mine && <button className="btn" onClick={() => run(() => post("release"), "Handed back to the agent")}>Hand back to agent</button>}
+            {mine && <button className="btn" onClick={() => run(() => post("release"), "Handed back to the agent")}>Hand back</button>}
           </div>
         </header>
         <div className="messages" aria-live="polite">
-          <Messages d={d} first={first} />
+          <Messages d={d} />
           {!d.messages.length && (
             <p className="wa-note">Nothing sent yet.{c.reminderDueAt ? ` The first message goes out ${day(c.reminderDueAt)}, ${clock(c.reminderDueAt)}.` : ""}</p>
-          )}
-          {c.dialogue.pending && c.status === "active" && !mine && (
-            <p className="pending-note">Waiting for {first} to say yes to {describePending(c.dialogue.pending)}.</p>
           )}
         </div>
 
@@ -485,8 +465,9 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
             <p>
               {closed ? "The customer opted out. Nobody can message them about this shipment."
                 : someoneElse ? `${c.humanOwner} has this conversation. You can read along.`
-                : c.status === "active" ? `The agent is talking to ${first}. Take over to reply yourself; the agent pauses while you have it.`
-                : "This conversation is finished. Take over if the customer needs something more."}
+                : c.status === "active" ? `Take over to reply or change the shipment. The agent pauses while you have it.`
+                : needsPerson(c) ? `${first} is waiting for a person. Take over to reply.`
+                : "Finished. Take over if the customer needs something more."}
             </p>
             {!closed && !someoneElse && <button className="btn btn-primary" onClick={takeover}>Take over</button>}
           </div>
@@ -496,18 +477,16 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
       <aside className="side" aria-label="Shipment and history">
         <Docket d={d} phone={phone} onReveal={() => api<{ phone: string }>(`/api/console/conversations/${id}/contact`).then((r) => setPhone(r.phone), () => undefined)} />
 
-        <section className="section">
-          <h2>Fix it yourself</h2>
-          {mine ? (
+        {mine && (
+          <section className="section">
+            <h2>Change the shipment</h2>
             <ActionForm conversationId={id} onAction={(a) => run(() => post("actions", a), "Saved in the TMS")} onResolve={(b) => run(() => post("resolve", b), "Marked done")} />
-          ) : (
-            <p className="hint">Take over first. Changes go to the TMS through the same checks the agent uses: no Sundays, the pincode must be serviceable, nothing after a return is confirmed.</p>
-          )}
-        </section>
+          </section>
+        )}
 
-        <section className="section">
-          <h2>Written to the TMS</h2>
-          {d.writes.length ? (
+        {(d.writes.length > 0 || d.calls.length > 0) && (
+          <section className="section">
+            <h2>Done so far</h2>
             <ul className="receipts">
               {d.writes.map((w) => (
                 <li key={w.id} data-status={w.status}>
@@ -519,21 +498,13 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
                   </div>
                 </li>
               ))}
+              {d.calls.map((k) => <CallRow key={k.id} k={k} />)}
             </ul>
-          ) : (
-            <p className="hint">Nothing written yet.</p>
-          )}
-        </section>
-
-        {d.calls.length > 0 && (
-          <section className="section">
-            <h2>Voice calls</h2>
-            <ul className="receipts">{d.calls.map((k) => <CallRow key={k.id} k={k} />)}</ul>
           </section>
         )}
 
-        <section className="section">
-          <h2>What happened</h2>
+        <details className="section more">
+          <summary>Everything that happened<span>{d.timeline.length}</span></summary>
           <ol className="trail">
             {d.timeline.map((t) => (
               <li key={t.id} data-kind={kindOf(t.type)}>
@@ -542,7 +513,7 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
               </li>
             ))}
           </ol>
-        </section>
+        </details>
       </aside>
     </div>
   );
@@ -564,8 +535,8 @@ function CallRow({ k }: { k: ConversationDetail["calls"][number] }) {
   );
 }
 
-/** The transcript, in the customer chat's own look: their words on yellow at the left, ours on the right. */
-function Messages({ d, first }: { d: ConversationDetail; first: string }) {
+/** The transcript: their words on yellow at the left, ours on the right. */
+function Messages({ d }: { d: ConversationDetail }) {
   let lastDay = "";
   let lastSide = "";
   return (
@@ -586,7 +557,7 @@ function Messages({ d, first }: { d: ConversationDetail; first: string }) {
         const side = m.role === "customer" ? "in" : "out";
         const tail = showDay || side !== lastSide;
         lastSide = side;
-        const who = m.role === "customer" ? (tail ? first : undefined) : m.role === "human" ? String(m.meta.agent ?? "Ops") : tail ? "Agent" : undefined;
+        const who = m.role === "human" ? String(m.meta.agent ?? "Ops") : undefined;
         return (
           <Fragment key={m.id}>
             {showDay && <p className="wa-day">{chip}</p>}
@@ -598,55 +569,42 @@ function Messages({ d, first }: { d: ConversationDetail; first: string }) {
   );
 }
 
-/** The shipment as the courier's waybill: boxed fields, the AWB with its barcode, and the outcome stamped across it. */
+/** The waybill: how it stands, then what a person needs to act on it. The rest is one click away. */
 function Docket({ d, phone, onReveal }: { d: ConversationDetail; phone: string | null; onReveal: () => void }) {
   const c = d.conversation;
-  const stamp = stampFor(d);
+  const needs = needsPerson(c);
+  const stamp = needs ? null : stampFor(d);
   return (
     <section className="docket" aria-label="Shipment">
-      <div className="docket-top">
-        <div>
-          <p className="box-label">Air waybill</p>
-          <p className="docket-awb">{c.awb}</p>
-        </div>
-        <span className="docket-bar" aria-hidden="true" />
+      <header className="docket-top"><h2>{c.awb}</h2><i className="barcode" aria-hidden="true" /></header>
+      <div className="docket-state">
+        {stamp ? (
+          <p className="stamp" data-tone={stamp.tone}><span>{stamp.text}</span>{stamp.detail && <small>{stamp.detail}</small>}</p>
+        ) : (
+          <p>{needs ? <span className="marker">{sentence(c.needsHumanReason) ?? "Needs a person"}</span> : STAGE[c.dialogue.stage] ?? "Open"}{!needs && c.dialogue.pending && <small>{describePending(c.dialogue.pending)}</small>}</p>
+        )}
       </div>
-      {c.needsHuman && <p className="docket-flag"><span className="marker">{sentence(c.needsHumanReason) ?? "Needs a person"}</span></p>}
-      <dl className="docket-grid">
-        <Box label="Brand">{c.brand}</Box>
-        <Box label="Cash to collect"><span className="docket-cod">{rupees(c.codAmount)}</span></Box>
-        <Box label="Consignee" wide>{c.customerName}</Box>
-        <Box label="Address on file" wide>{c.addressOnFile.line1}, {c.addressOnFile.city} {c.addressOnFile.pincode}<PincodeCheck conversationId={c.id} pincode={c.addressOnFile.pincode} /></Box>
-        <Box label="Phone" wide>
-          {phone ?? c.phone}
-          {!phone && <button type="button" className="link-btn" onClick={onReveal}>Show number (logged)</button>}
-        </Box>
-        <Box label={`Attempt ${c.attemptNo} failed`} wide>
-          {label(REASON, c.reason)}
-          {c.remark && <span className="docket-remark">“{c.remark}”</span>}
-        </Box>
-        <Box label="Language">{label(LANGUAGE, c.language, "Not yet known")}{c.preferredLanguage && c.preferredLanguage !== c.language ? <span className="hint"> TMS says {label(LANGUAGE, c.preferredLanguage)}</span> : null}</Box>
-        <Box label="Came from">{label(SOURCE, c.source)}</Box>
-        <Box label="Agent step" wide>{STAGE[c.dialogue.stage] ?? c.dialogue.stage}{c.dialogue.pending ? `: ${describePending(c.dialogue.pending)}` : ""}</Box>
+      <dl className="facts">
+        <Fact label="Why it failed" wide><ReasonPicture reason={c.reason} />{label(REASON, c.reason)}{c.remark && <small>“{c.remark}”</small>}</Fact>
+        <Fact label="Address" wide>{c.addressOnFile.line1}, {c.addressOnFile.city} {c.addressOnFile.pincode}<PincodeCheck conversationId={c.id} pincode={c.addressOnFile.pincode} /></Fact>
+        <Fact label="Cash to collect"><b>{rupees(c.codAmount)}</b></Fact>
+        <Fact label="Phone">{phone ?? c.phone}{!phone && <button type="button" className="link-btn" onClick={onReveal} title="Showing the number is logged">Show</button>}</Fact>
       </dl>
-      {stamp && (
-        <p className="stamp" data-tone={stamp.tone} aria-label={`Outcome: ${stamp.text}${stamp.detail ? `, ${stamp.detail}` : ""}`}>
-          <span>{stamp.text}</span>
-          {stamp.detail && <small>{stamp.detail}</small>}
-        </p>
-      )}
+      <details className="more">
+        <summary>More about this shipment</summary>
+        <dl className="facts">
+          <Fact label="Brand">{c.brand}</Fact>
+          <Fact label="Failed attempts">{c.attemptNo}</Fact>
+          <Fact label="Language">{label(LANGUAGE, c.language, "Not yet known")}{c.preferredLanguage && c.preferredLanguage !== c.language ? <small>TMS says {label(LANGUAGE, c.preferredLanguage)}</small> : null}</Fact>
+          <Fact label="Came from">{label(SOURCE, c.source)}</Fact>
+          <Fact label="Agent step" wide>{STAGE[c.dialogue.stage] ?? c.dialogue.stage}</Fact>
+        </dl>
+      </details>
     </section>
   );
 }
 
-function Box({ label: text, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
-  return (
-    <div className="box" data-wide={wide || undefined}>
-      <dt className="box-label">{text}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
+const Fact = ({ label: text, wide, children }: { label: string; wide?: boolean; children: ReactNode }) => <div data-wide={wide || undefined}><dt>{text}</dt><dd>{children}</dd></div>;
 
 function stampFor(d: ConversationDetail): { text: string; detail: string; tone: "rescued" | "rto" | "plain" } | null {
   const c = d.conversation;
@@ -674,7 +632,7 @@ const kindOf = (type: string) =>
   : type.startsWith("human_") || type === "phone_revealed" || type === "chat_link_issued" ? "ops"
   : "plain";
 
-const writeStatus = (s: string) => ({ applied: "Applied", rejected: "Refused", pending: "Sending", unknown: "Checking" })[s] ?? s;
+const writeStatus = (s: string) => ({ applied: "Confirmed by the TMS", rejected: "Refused", pending: "Sending", unknown: "Checking" })[s] ?? s;
 
 const ymdText = (ymd: string) => {
   const d = new Date(`${ymd}T12:00:00+05:30`);

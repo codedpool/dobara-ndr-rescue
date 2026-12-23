@@ -109,7 +109,7 @@ export function ChatPage({ token }: { token: string }) {
   if (missing) {
     return (
       <main className="wa-stage">
-        <Backdrop house />
+        <Backdrop scene="missed" />
         <div className="wa-phone wa-gone">
           <h1>This chat link has expired</h1>
           <p>Links work for 7 days. If your delivery still needs sorting out, reply to the latest message from the courier and you'll get a new link.</p>
@@ -117,7 +117,7 @@ export function ChatPage({ token }: { token: string }) {
       </main>
     );
   }
-  if (!view) return <main className="wa-stage"><Backdrop house /><div className="wa-phone" aria-busy="true" /></main>;
+  if (!view) return <main className="wa-stage"><Backdrop scene="chat" /><div className="wa-phone" aria-busy="true" /></main>;
 
   const c = view.conversation;
   const msgs = view.messages;
@@ -125,9 +125,12 @@ export function ChatPage({ token }: { token: string }) {
   const tickFor = (i: number): Tick => (i < lastReply ? "read" : "sent");
   const quick = !pending && !c.optedOut ? view.quickReplies ?? [] : [];
 
+  // the street outside keeps up: she is on the balcony with her phone, then it is morning and the door is open
+  const outside = c.fixed ? "booked" : c.status === "active" || c.status === "handed_off" ? "chat" : "missed";
+
   return (
     <main className="wa-stage">
-      <Backdrop house />
+      <Backdrop scene={outside} />
       <div className="wa-phone">
         <ChatHeader
           title={`${c.brand} delivery`}

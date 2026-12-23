@@ -78,6 +78,7 @@ function publicView(c: ConversationRecord, messages: MessageRecord[], calls: Cal
       brand: c.brand, firstName: c.customerName.split(/\s+/)[0] ?? "", awb: c.awb, codAmount: c.codAmount, status: c.status, language: c.language,
       // after STOP we keep the transcript readable but say plainly that nothing more will come
       optedOut: c.status === "opted_out",
+      fixed: c.outcome === "reattempt" || c.outcome === "address_update" || c.outcome === "prepaid",
     },
     // while the agent waits for a yes or no, offer both as buttons in the customer's language
     quickReplies: c.state.stage === "confirming" && c.mode === "bot" && c.status === "active" ? QUICK_REPLIES[c.state.lang ?? "en"] : [],

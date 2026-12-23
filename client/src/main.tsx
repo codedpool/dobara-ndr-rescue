@@ -8,6 +8,7 @@ import "@fontsource/ibm-plex-sans-devanagari/devanagari-600.css";
 import "@fontsource/noto-sans-tamil/tamil-400.css";
 import "@fontsource/noto-sans-tamil/tamil-600.css";
 import "./styles/base.css";
+import "./styles/street.css";
 import "./styles/landing.css";
 import "./styles/try.css";
 import "./styles/chat.css";

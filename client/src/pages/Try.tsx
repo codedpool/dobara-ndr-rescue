@@ -49,11 +49,11 @@ export function TryPage() {
 
   return (
     <main className="try">
-      <Backdrop />
+      <Backdrop house={false} />
       <Wordmark className="page-brand" />
 
       <section className="sheet try-sheet">
-        <header className="sheet-band sheet-band-customer"><span>Customer copy</span><i className="barcode" aria-hidden="true" /></header>
+        <header className="sheet-band sheet-band-customer"><span>Failed delivery</span><i className="barcode" aria-hidden="true" /></header>
         <div className="sheet-body">
           <h1>What went wrong at the door?</h1>
           {enabled === false ? (
@@ -73,17 +73,17 @@ export function TryPage() {
 
               <div className="try-who">
                 <fieldset className="langs">
-                  <legend>Language on the customer's profile</legend>
+                  <legend>Customer speaks</legend>
                   <div className="chips">
                     {LANGS.map(([k, v]) => <button type="button" key={k} aria-pressed={language === k} onClick={() => setLanguage(k)}>{v}</button>)}
                   </div>
                 </fieldset>
                 <label className="field">
-                  <span>Customer name</span>
+                  <span>Name</span>
                   <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required />
                 </label>
               </div>
-              <p className="hint try-hint">The agent opens in this language and switches if you reply in another. You're sending a test shipment through the courier's sandbox, and it shows up in the ops console.</p>
+              <p className="hint try-hint">This sends a test shipment. The agent switches language when you do.</p>
 
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-primary btn-big" disabled={busy || enabled === null}>{busy ? "Creating the shipment…" : first ? `Start the chat as ${first}` : "Start the chat"}</button>

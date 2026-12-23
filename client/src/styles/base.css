@@ -110,13 +110,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .page-brand { position: absolute; z-index: 5; top: 20px; left: clamp(16px, 3vw, 40px); }
 .btn-big { min-height: 48px; padding: 0 26px; font-size: 1rem; }
 
-/* ---- the street behind a page (scene/Backdrop) ---- */
-.backdrop { --u: calc(100dvh / 900); position: absolute; inset: 0; z-index: -1; overflow: hidden; background: linear-gradient(#bccdf3 0 16%, #cddaf7 16% 30%, #dfe8fb 30% 41%, #f3f0dc 41%); }
-.backdrop[data-night] { background: linear-gradient(#0e1a48 0 16%, #14245e 16% 30%, #1b2f78 30% 41%, #284196 41%); }
-.backdrop .world { right: 0; }
-.backdrop .tint, .backdrop .house-dusk { opacity: 0.5; }
-.backdrop-door { position: absolute; z-index: 5; left: calc(var(--u) * 1188); top: calc(var(--u) * 540); width: calc(var(--u) * 100); height: calc(var(--u) * 190); background: var(--ink); border: calc(var(--u) * 3) solid var(--ink-strong); }
-
 /* ---- a sheet of courier paperwork, pasted up: the bill you picked, grown to page size ---- */
 .sheet { position: relative; background: var(--surface); border-radius: 3px; box-shadow: 0 0 0 1.5px var(--ink-strong); overflow: hidden; }
 .sheet-band { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 0 clamp(16px, 2.4vw, 30px); font-weight: 600; font-size: var(--t-sm); color: var(--ink-strong); border-bottom: 1.5px solid var(--ink-strong); }

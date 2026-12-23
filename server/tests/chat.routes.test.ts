@@ -77,11 +77,14 @@ describe("customer chat links", () => {
   it("the customer fixes the delivery through the link and the TMS is updated once", async () => {
     const { app } = await setup();
     const { token, awb } = await startDemo(app);
+    const fixed = async () => (await app.inject({ method: "GET", url: `/api/chat/${token}` })).json().conversation.fixed;
+    expect(await fixed()).toBe(false);
     const asked = (await app.inject({ method: "POST", url: `/api/chat/${token}/messages`, payload: { text: "tomorrow evening please" } })).json();
     expect(asked.quickReplies).toHaveLength(2); // waiting for a yes or no: offer both as buttons
     const done = (await app.inject({ method: "POST", url: `/api/chat/${token}/messages`, payload: { text: asked.quickReplies[0] } })).json();
     expect(done.quickReplies).toEqual([]);
     expect(done.conversation.status).toBe("resolved");
+    expect(done.conversation.fixed).toBe(true);
     expect(done.messages.map((m: { from: string }) => m.from)).toEqual(["bot", "customer", "bot", "customer", "bot"]);
     expect(tms.appliedFor(awb, "reattempt")).toHaveLength(1);
     expect(tms.shipment(awb).next_attempt).toEqual({ date: "2026-12-23", slot: "evening" });

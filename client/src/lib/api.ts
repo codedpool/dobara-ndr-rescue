@@ -127,7 +127,7 @@ export interface Metrics {
 }
 
 export interface ChatView {
-  conversation: { brand: string; firstName: string; awb: string; codAmount: number; status: Status; language: string | null; optedOut: boolean };
+  conversation: { brand: string; firstName: string; awb: string; codAmount: number; status: Status; language: string | null; optedOut: boolean; /** A new attempt, address or payment is booked. */ fixed?: boolean };
   messages: { id: number; from: "customer" | "bot" | "support"; text: string; at: string; spoken: boolean }[];
   voice: { enabled: boolean; languages: Lang4[]; canCall: boolean; call: { status: "ringing" | "in_progress"; trigger: "auto" | "ops" | "customer"; ringingUntil: string } | null };
   /** Calls that are over. */

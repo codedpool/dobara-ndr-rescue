@@ -10,7 +10,7 @@ export interface Beat { from: number; to: number; still: number; label: string; 
 export const BEATS: Beat[] = [
   { from: 0, to: 11.4, still: 7.9, label: "First attempt", caption: "Tuesday, 5:40 pm. The rider rings, nobody comes to the door." },
   { from: 11.4, to: 19.6, still: 18.6, label: "The chat", caption: "That evening Dobara messages Kavya and she picks a new time." },
-  { from: 19.6, to: LENGTH, still: 29.45, label: "Dobara", caption: "Wednesday morning. Same rider, same door, and this time it opens." },
+  { from: 19.6, to: LENGTH, still: 29.45, label: "Second attempt", caption: "Wednesday morning. Same rider, same door, and this time it opens." },
 ];
 /** Night runs between these times; type over the sky turns white. */
 export const isNight = (t: number) => t > 11.8 && t < 20.4;
@@ -52,8 +52,7 @@ export function direct(root: HTMLElement): Timeline {
   tl.track("sky-dusk", "opacity", fade([0, 0], [8.8, 0], [10.6, 1], [13, 1], [13.1, 0]));
   tl.track("sky-morning", "opacity", fade([0, 0], [13.2, 0], [13.4, 1], [33.2, 1], [35.6, 0]));
   tl.track("sky-night", "opacity", fade([0, 0], [10.8, 0], [12.8, 1], [19.4, 1], [21.4, 0]));
-  tl.track("tint", "opacity", fade([0, 0], [10.6, 0], [12.8, 0.6], [19.4, 0.6], [21.2, 0]));
-  tl.track("tint-house", "opacity", fade([0, 0], [10.9, 0], [12.9, 0.5], [19.4, 0.5], [21, 0]));
+  tl.track("night", "opacity", fade([0, 0], [10.6, 0], [12.8, 1], [19.4, 1], [21.2, 0]));
   tl.track("moon", "transform", [[0, "translateY(120%)"], [11.8, "translateY(120%)", "ease-out"], [14, "translateY(0%)"], [19.2, "translateY(-8%)", "ease-in"], [20.8, "translateY(-90%)"]]);
   tl.track("moon", "opacity", fade([0, 0], [11.8, 0], [13, 1], [19.6, 1], [20.6, 0]));
   tl.track("lamp", "opacity", [[0, "0", "steps(1,end)"], [12.3, "1", "steps(1,end)"], [12.4, "0.2", "steps(1,end)"], [12.5, "1", "steps(1,end)"], [12.6, "0.3", "steps(1,end)"], [12.8, "1", "steps(1,end)"], [20.3, "0", "steps(1,end)"]]);
@@ -147,7 +146,7 @@ export function direct(root: HTMLElement): Timeline {
   tl.track("crow-2", "transform", [[0, crow(-1000, 300, 0.6), "steps(1,end)"], [20.8, crow(620, 380, 0.6)], [26.4, crow(1700, 160, 0.8)]]);
   tl.track("wing", "transform", [[0, "scaleY(1)"], ...swing(20.4, 26.4, 0.3, "scaleY(-0.9)", "scaleY(1)", "scaleY(1)")]);
   // the washing stirs when something goes past
-  tl.track("wash", "transform", [[0.4, 5.6], [9.6, 13.6], [20.8, 26], [33, 35.8]].flatMap(([a, b]) => swing(a!, b!, 1.2, "skewX(5deg)", "skewX(-3deg)", "skewX(0deg)")));
+  tl.track("wash", "transform", [[0.4, 5.6], [21.4, 26], [33, 35.8]].flatMap(([a, b]) => swing(a!, b!, 1.2, "skewX(5deg)", "skewX(-3deg)", "skewX(0deg)")));
   tl.track("kolam", "opacity", fade([0, 0], [20.2, 0], [21.6, 1], [33.4, 1], [35, 0]));
 
   // ---- the chat and the stamps
@@ -162,5 +161,8 @@ export function direct(root: HTMLElement): Timeline {
   };
   stamp("stamp-missed", 7.35, 10.2);
   stamp("stamp-delivered", 28.3, 33.1);
+
+  // ---- the lane markings under the picture fill up as it goes
+  BEATS.forEach((b, i) => tl.track(`lane-${i}`, "transform", b.from ? [[0, "scaleX(0)"], [b.from, "scaleX(0)"], [b.to, "scaleX(1)"]] : [[0, "scaleX(0)"], [b.to, "scaleX(1)"]]));
   return tl;
 }

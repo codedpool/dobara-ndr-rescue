@@ -76,8 +76,7 @@ export function BrandsPage() {
           {rows.map((r) => (
             <li key={r.name}>
               <button type="button" aria-current={r.name === row.name ? "true" : undefined} onClick={() => pick(r)}>
-                <span className="q-avatar" data-tone="talking" aria-hidden="true">{r.name.slice(0, 1).toUpperCase()}</span>
-                <span><b>{r.name}</b><small>{changedFromDefault(r.policy) || "Default rules"}</small></span>
+                <b>{r.name}</b><small>{changedFromDefault(r.policy) || "Default rules"}</small>
               </button>
             </li>
           ))}
@@ -87,7 +86,7 @@ export function BrandsPage() {
       <form className="brand-rules" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <header>
           <h2>{row.name}</h2>
-          <p className="hint">{row.updatedAt ? `Last changed by ${row.updatedBy ?? "someone"}, ${day(row.updatedAt)}, ${clock(row.updatedAt)}.` : "Using the default rules."} These bind the agent. People on the desk can still do everything.</p>
+          <p className="hint">{row.updatedAt ? `Last changed by ${row.updatedBy ?? "someone"}, ${day(row.updatedAt)}, ${clock(row.updatedAt)}.` : "Using the default rules."}</p>
         </header>
         <div className="brand-fields">
           <fieldset>
@@ -115,7 +114,7 @@ export function BrandsPage() {
           </fieldset>
           <fieldset>
             <legend>What it may do for a customer</legend>
-            <Switch on locked name="Book a new delivery slot" note="Always on: it is what the agent is for" />
+            <Switch on locked name="Book a new delivery slot" note="Always on" />
             {ACTIONS.map((a) => <Switch key={a.key} on={draft.actions[a.key]} name={a.name} note={draft.actions[a.key] ? "" : a.off} onChange={(v) => edit({ actions: { ...draft.actions, [a.key]: v } })} />)}
             <Switch on={draft.calls} name="Call customers who don't reply" note={draft.calls ? "" : "Silence goes to the desk after one reminder"} onChange={(v) => edit({ calls: v })} />
           </fieldset>

@@ -1,0 +1,52 @@
+/* ---- the street: one drawing used by every page -------------------------------------
+   --u is one unit of the drawing, which is 900 tall. Whoever shows it sets --u, so the same picture fills a laptop,
+   the half of the console nobody is using, or a phone. */
+
+.skies, .sky { position: absolute; inset: 0; }
+.sky-afternoon { background: linear-gradient(#bccdf3 0 16%, #cddaf7 16% 30%, #dfe8fb 30% 41%, #f3f0dc 41%); }
+.sky-morning { background: linear-gradient(#cfdcf8 0 14%, #e2eafb 14% 27%, #fbe6d4 27% 39%, #ffd2ae 39%); }
+.sky-dusk { background: linear-gradient(#8ea6df 0 14%, #c3b4d8 14% 27%, #f5a98d 27% 39%, #ee7a52 39%); }
+.sky-night { background: linear-gradient(#0c1642 0 16%, #111f57 16% 30%, #17296b 30% 41%, #1f3682 41%); }
+.sky-morning, .sky-dusk, .sky-night { opacity: 0; }
+
+.world { position: absolute; right: 0; bottom: 0; width: calc(var(--u) * 1600); height: calc(var(--u) * 900); }
+.prop { position: absolute; display: block; overflow: hidden; pointer-events: none; }
+.actor { overflow: visible; }
+.over { position: absolute; inset: 0; z-index: 18; pointer-events: none; }
+.plate { position: absolute; inset: 0; z-index: 15; opacity: 0; pointer-events: none; }
+.wall-sign { font: 700 36px "Anek Signs", sans-serif; opacity: 0.92; }
+.house-no { font: 700 20px var(--sign); }
+
+/* ---- standing still behind a page: `data-scene` says what is going on ---- */
+.backdrop { --u: calc(100dvh / 900); position: absolute; inset: 0; z-index: -1; overflow: hidden; }
+.backdrop :is(.sky, .plate, .prop, [data-a]) { transition: opacity 1.1s ease-in-out, transform 0.9s cubic-bezier(0.3, 0.9, 0.3, 1); }
+.backdrop :is([data-a="moon"], [data-a="lamp"], [data-a^="glow"], [data-a^="kavya"], [data-a="rider"], [data-a="kolam"], [data-a="slip"], [data-a="r-cash"], [data-a="k-cash"], [data-a="k-parcel"], [data-a="dog-open"]) { opacity: 0; }
+.backdrop [data-a="dog-head"] { transform: rotate(-24deg); }
+.backdrop [data-a="moon"] { transform: translate(calc(var(--u) * -650), calc(var(--u) * 130)); }
+.backdrop [data-a="rider"] { transform: translate(calc(var(--u) * 1060), calc(var(--u) * 744)) scale(0.86); }
+.backdrop [data-a="kavya"] { transform: translate(calc(var(--u) * 1256), calc(var(--u) * 728)) scale(0.86); }
+
+.backdrop:is([data-scene="missed"], [data-scene="waiting"]) .sky-dusk { opacity: 1; }
+.backdrop:is([data-scene="missed"], [data-scene="waiting"]) [data-a="sun"] { transform: translateY(14%); }
+.backdrop:is([data-scene="missed"], [data-scene="chat"]) [data-a="slip"] { opacity: 1; transform: rotate(-4deg); }
+.backdrop:is([data-scene="waiting"], [data-scene="booked"]) :is([data-a="rider"], [data-a="dog-open"]) { opacity: 1; }
+.backdrop:is([data-scene="waiting"], [data-scene="booked"]) [data-a="dog-shut"] { opacity: 0; }
+.backdrop:is([data-scene="waiting"], [data-scene="booked"]) [data-a="dog-head"] { transform: rotate(6deg); }
+.backdrop:is([data-scene="waiting"], [data-scene="booked"]) [data-a="rider"] { transform: translate(calc(var(--u) * 1112), calc(var(--u) * 744)) scale(0.86); }
+.backdrop[data-scene="waiting"] [data-a="r-arm"] { transform: rotate(-66deg); }
+
+.backdrop[data-scene="chat"] :is(.sky-night, .plate, [data-a="moon"], [data-a="lamp"], [data-a^="glow"], [data-a="kavya-up"]) { opacity: 1; }
+.backdrop[data-scene="chat"] [data-a="moon"] { transform: translate(calc(var(--u) * -650), calc(var(--u) * 30)); }
+.backdrop[data-scene="chat"] [data-a="sun"] { transform: translateY(130%); }
+
+.backdrop[data-scene="booked"] :is(.sky-morning, [data-a="kolam"], [data-a="kavya"]) { opacity: 1; }
+.backdrop[data-scene="booked"] [data-a="door"] { transform: scaleX(0.17); }
+.backdrop[data-scene="booked"] [data-a="kavya"] { transform: translate(calc(var(--u) * 1240), calc(var(--u) * 728)) scale(0.86); }
+.backdrop[data-scene="booked"] [data-a="k-arm"] { transform: rotate(52deg); }
+.backdrop[data-scene="booked"] [data-a="k-fore"] { transform: rotate(28deg); }
+/* the light changes first, then the door */
+.backdrop[data-scene="booked"] :is([data-a="door"], [data-a="kavya"], [data-a^="k-"]) { transition-delay: 0.7s; }
+/* less sky on the left of squarer windows, so the moon comes in */
+@media (max-aspect-ratio: 3/2) { .backdrop[data-scene="chat"] [data-a="moon"] { transform: translate(calc(var(--u) * -420), calc(var(--u) * 10)); } }
+/* a phone is all chat: nothing to see outside it */
+@media (max-width: 699px) { .wa-stage > .backdrop { display: none; } }
