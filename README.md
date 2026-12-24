@@ -1,8 +1,25 @@
-# Dobara: NDR rescue agent
+<p align="center">
+  <a href="https://dobara-ndr-rescue.onrender.com">
+    <img src="docs/images/banner.png" width="100%" alt="The name Dobara painted on a blue street wall. Beside it, a rider hands a parcel to a customer at the door of a yellow house.">
+  </a>
+</p>
 
-[![ci](https://github.com/codedpool/dobara-ndr-rescue/actions/workflows/ci.yml/badge.svg)](https://github.com/codedpool/dobara-ndr-rescue/actions/workflows/ci.yml)
+<h1 align="center"><img src="client/public/icon.svg" width="34" alt=""> Dobara: NDR rescue agent</h1>
 
-*Dobara* is Hindi for "again": the second delivery attempt that goes through.
+<p align="center"><i>Dobara</i> is Hindi for "again": the second delivery attempt that goes through.</p>
+
+<p align="center">
+  <a href="https://dobara-ndr-rescue.onrender.com"><b>Live site</b></a> &nbsp;|&nbsp;
+  <a href="#test-login">Test login</a> &nbsp;|&nbsp;
+  <a href="ARCHITECTURE.md">Architecture</a> &nbsp;|&nbsp;
+  <a href="docs/discovery.md">Discovery</a> &nbsp;|&nbsp;
+  <a href="docs/runbook.md">Runbook</a> &nbsp;|&nbsp;
+  <a href="docs/evals/README.md">Eval results</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/codedpool/dobara-ndr-rescue/actions/workflows/ci.yml"><img src="https://github.com/codedpool/dobara-ndr-rescue/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+</p>
 
 An agent that saves failed cash-on-delivery shipments for Dellivery. It picks up each failed delivery (NDR) from
 the TMS and messages the customer in English, Hindi, Hinglish or Tamil. It finds out what went wrong and fixes it:
@@ -10,17 +27,70 @@ a new delivery slot, a corrected address with a pincode check, a switch to onlin
 customer refuses. The result is written back to the TMS exactly once, even when the TMS loses responses. An ops
 console shows every conversation live and lets a person take over.
 
-**Live:** https://dobara-ndr-rescue.onrender.com. Pick "customer" to play the person whose parcel didn't arrive, or
-"agent" for the ops desk.
+## Watch it
+
+Four minutes: the problem first, then the whole product. The customers are invented and the voices are synthetic.
+
+https://github.com/user-attachments/assets/256a923f-4930-41d2-ab3b-9dc43df69446
 
 ## Test login
 
 | Where | Login |
 |---|---|
-| Customer side: `/`, `/try` and the chat links | None |
-| Ops console: [`/console`](https://dobara-ndr-rescue.onrender.com/console) | Any name (it is shown on what you do), password `Dobara@123` |
+| **Customer side:** [`/`](https://dobara-ndr-rescue.onrender.com), [`/try`](https://dobara-ndr-rescue.onrender.com/try) and the chat links | None. Pick "customer" to play the person whose parcel didn't arrive |
+| **Ops console:** [`/console`](https://dobara-ndr-rescue.onrender.com/console) | Any name (it is shown on what you do), password `Dobara@123` |
 
 The password is public on purpose: the console holds sandbox shipments only.
+
+## What it looks like
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/landing.png" alt="The landing page: a street with a yellow house, and two posters asking whether you are the customer or at the desk"></td>
+    <td width="50%"><img src="docs/images/chat.png" alt="A Hinglish chat that books a new delivery slot, with English translations beside it"></td>
+  </tr>
+  <tr>
+    <td><b>The front door.</b> Pick a side: the customer or the desk.</td>
+    <td><b>The chat.</b> It reads the date back and books only after a yes. The English beside it is for this page.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/languages.png" alt="Three phones with the same kind of chat in Hindi, Tamil and English"></td>
+    <td><img src="docs/images/call.png" alt="A voice call in the browser, with the agent's words on screen"></td>
+  </tr>
+  <tr>
+    <td><b>Four languages.</b> It answers in the language and script the customer writes in.</td>
+    <td><b>The call.</b> A customer who never answers gets one reminder, then a call.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/console.png" alt="The ops console, with two customers waiting for a person at the top of the list"></td>
+    <td><img src="docs/images/conversation.png" alt="One conversation in the console, with the shipment, its new booking and the write to the TMS"></td>
+  </tr>
+  <tr>
+    <td><b>The desk.</b> Whoever needs a person is at the top, with the reason.</td>
+    <td><b>One conversation.</b> The transcript, the booking and how many tries the TMS took.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/metrics.png" alt="The metrics page, showing how many deliveries were fixed and what each rescue cost"></td>
+    <td><img src="docs/images/brands.png" alt="The brand rules page: tone, languages and allowed actions, with a preview of the messages customers will read"></td>
+  </tr>
+  <tr>
+    <td><b>Metrics.</b> What was fixed, how fast and at what cost, shown here on invented data.</td>
+    <td><b>Brand rules.</b> Tone, languages and allowed actions for each brand, with the messages customers will read.</td>
+  </tr>
+</table>
+
+## How it works
+
+1. **Pick up.** Open NDRs are polled from the TMS every minute into an inbox that ignores repeats.
+2. **Ask.** The first message depends on why the delivery failed, in the customer's language.
+3. **Read.** A language model turns the reply into a small form: intent, day, slot, address parts. The full name,
+   phone numbers and ids are masked first. The model never writes a reply.
+4. **Decide.** Plain code checks the date, the pincode and the brand's rules, picks a fixed template and asks for a yes.
+5. **Write once.** It looks at the shipment first, writes with an idempotency key, and reads the shipment back if the
+   response is lost.
+6. **Hand over.** Anything it can't settle goes to the ops console with the reason, and a person can take over at any time.
+
+The design, the diagrams and the trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Feature status
 
@@ -39,8 +109,40 @@ Everything in the brief is built and working on the live link.
 | **Bonus: scripts** | Live | Replies in Tamil and Devanagari script, following whichever script the customer writes in |
 | **Good to have** | Live | Per-brand tone, languages, allowed actions and calls, with a live preview at `/console/brands`; an eval harness with confidence ranges and cost per rescue |
 
-How each part works and why: [ARCHITECTURE.md](ARCHITECTURE.md), with the diagram, data model and trade-offs. Running it in production, from stuck
-writes to rotating keys: [docs/runbook.md](docs/runbook.md).
+## Results
+
+> **98.8% of 80 conversations it had never seen were handled fully correctly** (79 of 80, 95% interval 93.3% to 99.8%),
+> at about **₹0.70 per rescued shipment** against the brief's ₹10.
+
+Conversations are replayed through the real orchestrator against a fake TMS. The score is what reached the TMS and how
+the conversation ended.
+
+| Set | Conversations | First sight | Now | Rules only |
+|---|---:|---:|---:|---:|
+| Public samples | 300 | | 100% | 73.0% |
+| Held-out v1 | 186 | 79.0% | 100% | 64.0% |
+| Held-out v2 | 132 | 97.7% | 100% | 65.2% |
+| Held-out v3 | 140 | 87.9% | 99.3% | 62.9% |
+| Held-out v4 | 100 | 92.0% | 98.0% | 50.0% |
+| Held-out v5 | 80 | **98.8%** | | 52.5% |
+
+"Correct" means the right action, the right details (day, slot, house, landmark, pincode) and the required behaviour, such
+as one confirmation after STOP.
+
+- **The honest number is v5's first run.** Each held-out set was written from the brief alone, without access to the
+  agent's code, and scored once before anyone read it. After that its failures were fixed at the cause, so the "Now"
+  column is no longer blind. v5 has had no fixes.
+- **What the sets cover that the samples don't:** spoken day names, clock times, typos, Tamil in Latin letters, relatives
+  answering, changed minds, corrected addresses, unserviceable pincodes and prompt injection.
+- **Cost per rescued shipment** is model spend plus ₹0.12 and GST per message. The message rate is an assumption. A voice
+  call adds about ₹0.50.
+- **No reply has ever mentioned a refund, discount or free delivery**, in any set or run.
+- **Live check** against the real TMS sandbox: 12 of 12 checks pass. It covers per-shipment STOP on the shared
+  sandbox phone, a Hinglish re-attempt written to the TMS, and Tamil script replies.
+- **Model cost** is about $0.00015 per conversation (the 300 samples cost $0.03 to $0.05). The rules-only column is the
+  fallback the agent uses when the model is down or over budget.
+
+Every report, with its confusion matrix, 95% intervals and cost: [docs/evals](docs/evals/README.md).
 
 ## Grader hooks
 
@@ -65,40 +167,6 @@ POST /api/eval/conversations/{id}/messages
   `GET …/{id}` returns status and outcome.
 - Hooks only drive conversations they started.
 
-## Results
-
-Conversations replayed through the real orchestrator against a fake TMS; the score is what reached the TMS and how
-the conversation ended.
-
-| Set | Conversations | First sight | Now | Rules only |
-|---|---:|---:|---:|---:|
-| Public samples | 300 | | 100% | 73.0% |
-| Held-out v1 | 186 | 79.0% | 100% | 64.0% |
-| Held-out v2 | 132 | 97.7% | 100% | 65.2% |
-| Held-out v3 | 140 | 87.9% | 99.3% | 62.9% |
-| Held-out v4 | 100 | 92.0% | 98.0% | 50.0% |
-| Held-out v5 | 80 | **98.8%** | | 52.5% |
-
-"Correct" means the right action, the right details (day, slot, house, landmark, pincode) and the required behaviour, such
-as one confirmation after STOP.
-
-- **The honest number is v5's first run: 98.8%, with a 95% interval of 93.3% to 99.8%.** Each held-out set was written
-  from the brief alone, without access to the agent's code, and scored once before anyone read it. After that its
-  failures were fixed at the cause, so the "Now" column is no longer blind. v5 has had no fixes.
-- **What the sets cover that the samples don't:** spoken day names, clock times, typos, Tamil in Latin letters, relatives
-  answering, changed minds, corrected addresses, unserviceable pincodes and prompt injection.
-- **Cost per rescued shipment is about ₹0.70** against the brief's ₹10: model spend plus ₹0.12 and GST per message. The
-  message rate is an assumption. A voice call adds about ₹0.50.
-- **No reply has ever mentioned a refund, discount or free delivery**, in any set or run.
-- **Live check** against the real TMS sandbox: 12 of 12 checks pass. It covers per-shipment STOP on the shared
-  sandbox phone, a Hinglish re-attempt written to the TMS, and Tamil script replies.
-- **Model cost** is about $0.00015 per conversation (the 300 samples cost $0.03 to $0.05). The rules-only column is the
-  fallback the agent uses when the model is down or over budget.
-
-Reports: [docs/eval-llm.md](docs/eval-llm.md), [docs/eval-heldout-llm.md](docs/eval-heldout-llm.md),
-[v5's first run](docs/eval-heldout-v5-llm-first-run.md) and the other `docs/eval-*` files. Each has a confusion matrix,
-95% intervals and the cost.
-
 ## Run it
 
 Needs Node 22+. Postgres is optional; without `DATABASE_URL` everything runs in memory.
@@ -111,8 +179,15 @@ npm run dev                 # API on :8080 (tsx watch)
 npm run dev:client          # UI on :5173, proxies /api to :8080
 ```
 
-The UI routes: `/` landing page, `/try` demo (be the customer), `/console` ops desk, `/console/metrics`,
-`/console/brands`, and `/c/<token>` customer chat links. Production is one process serving the built client:
+| Page | What it is |
+|---|---|
+| `/` | Landing page |
+| `/try` | Demo: be the customer |
+| `/c/<token>` | A customer's chat link |
+| `/console` | Ops desk |
+| `/console/metrics`, `/console/brands` | Metrics and brand rules |
+
+Production is one process serving the built client:
 
 ```bash
 npm run build && npm start  # http://localhost:8080
@@ -123,22 +198,6 @@ Or as the container that gets deployed (one image: API, workers and UI; migratio
 ```bash
 docker build -t dobara .
 docker run --env-file .env -p 8080:8080 dobara
-```
-
-### Tests and evals
-
-```bash
-npm test                                         # 444 tests, no network
-npm run typecheck
-PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
-
-cd server
-npm run eval                                     # samples, rules only, free
-npm run eval -- --set=heldout-v2                 # a held-out set
-npm run eval:llm -- --set=heldout                # with the model (about $0.04 per run)
-npm run eval:llm -- --repeat=3                   # every conversation three times, to see what is luck
-npm run eval:llm -- --only=CONV050 --dump=f.json # rerun cases, keep failing transcripts
-npm run live-check                               # real TMS sandbox through the hooks
 ```
 
 ### Configuration
@@ -155,7 +214,42 @@ Every setting, with its default, is in [.env.example](.env.example). The ones th
 | `LLM_BUDGET_USD` | Hard spend cap; past it the agent falls back to rules |
 | `CARTESIA_API_KEY`, `RUMIK_API_KEY` | Voice calls. Without the first there are no calls and silence goes from the reminder straight to ops |
 
-## Layout
+### Tests and evals
+
+```bash
+npm test                                         # 444 tests, no network
+npm run typecheck
+PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
+```
+
+<details>
+<summary>Running the evals and the live check</summary>
+
+```bash
+cd server
+npm run eval                                     # samples, rules only, free
+npm run eval -- --set=heldout-v2                 # a held-out set
+npm run eval:llm -- --set=heldout                # with the model (about $0.04 per run)
+npm run eval:llm -- --repeat=3                   # every conversation three times, to see what is luck
+npm run eval:llm -- --only=CONV050 --dump=f.json # rerun cases, keep failing transcripts
+npm run live-check                               # real TMS sandbox through the hooks
+```
+
+</details>
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: typecheck, the tests on
+a fresh Postgres, the build, and a Docker build with a health check. Render deploys a commit only once CI passes. It
+spends nothing on the model or the TMS.
+
+## Find your way around
+
+| Read | For |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How it is built and why: diagrams, data model, failure modes, trade-offs |
+| [docs/discovery.md](docs/discovery.md) | Who it is for, what success means, scope and risks |
+| [docs/runbook.md](docs/runbook.md) | Running it in production, from stuck writes to rotating keys |
+| [docs/tms-notes.md](docs/tms-notes.md) | What the TMS sandbox actually does, traps included |
+| [docs/evals](docs/evals/README.md) | Every eval report |
 
 ```
 server/
@@ -170,19 +264,13 @@ server/
   scripts/         eval runner, live sandbox check
   tests/           Vitest suites, fake TMS
 client/src/        React: landing page, demo, chat and call, console, metrics, brand rules
-ARCHITECTURE.md    design, diagram, data model, trade-offs
-docs/              discovery, runbook, TMS notes, eval reports
 ```
-
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: typecheck, the tests on
-a fresh Postgres, the build, and a Docker build with a health check. Render deploys a commit only once CI passes. It
-spends nothing on the model or the TMS.
 
 ## AI usage log
 
 | Where | What AI did |
 |---|---|
-| Building it | An AI coding assistant was used throughout. It wrote most of the code, tests, docs and artwork, under my direction |
+| Building it | An AI coding assistant was used throughout. It wrote most of the code, tests, docs and artwork, and made the film, under my direction |
 | My part | Set the scope and priorities, chose between the options it proposed, directed the design, deployed the app and tested it by hand. That testing found bugs such as "cod" being misread and the call agent hearing its own voice |
 | Inside the product | OpenAI models read customer messages into a fixed form and transcribe calls; Cartesia and Rumik handle speech. No model writes a reply: every one is a template |
 
