@@ -1,37 +1,66 @@
+<a href="../README.md"><img src="../client/public/icon.svg" width="44" alt="Dobara"></a>
+
 # TMS sandbox notes
 
-Observed by calling the sandbox directly (27 calls, paced at one every ~2s). Dates are IST, run on 2026-12-21.
+[README](../README.md) | [Architecture](../ARCHITECTURE.md) | [Discovery](discovery.md) | [Runbook](runbook.md) | **TMS notes** | [Eval results](evals/README.md)
 
-## Shapes
-- `POST /v1/sandbox/tenants` -> `201 {tenant_id, api_key, ndr_events: 2000}`
-- `GET /v1/ndr?status=open&page=1&per_page=50` -> `{data:[ndr], page, per_page, total, next_page}`. `closed` is empty for a fresh tenant. `per_page=500` is accepted.
-- ndr item: `ndr_id, awb, brand, reason_code, courier_remark, attempt_no, attempted_at, payment_mode, cod_amount, customer{name, phone, preferred_language}, address{line1, city, pincode}, items[]`
-- `GET /v1/shipments/{awb}` -> `{awb, brand, status, payment_mode, cod_amount, address, next_attempt, opted_out, timeline:[{at, event, detail}]}`
-- Writes return `{awb, status, next_attempt, address, payment_mode, payment_link, opted_out}`
-- Statuses seen: `NDR`, `REATTEMPT_SCHEDULED`, `RTO_CONFIRMED`; payment mode `COD` -> `PREPAID_PENDING` (with `payment_link`).
-- `GET /v1/pincodes/{p}` -> `{pincode, valid, serviceable}`. Malformed gives `valid:false`; a well-formed unknown one (999999) gives `valid:true, serviceable:false`.
-- Errors: `{error:{code, message}}`. Seen: `BAD_DATE` (422, "date must be between <today> and <today+3>"), `SUNDAY` (422), `BAD_SLOT` (422), `BAD_PINCODE` (422, "pincode must be 6 digits"), `NOT_FOUND` (404), `UNAUTHORIZED` (401).
-
-## Idempotency (the important part)
-- Same `Idempotency-Key` + same payload: replayed, response header `idempotent-replay: true`, state unchanged.
-- Same key + **different** payload: still replays the first result (no 422). A key must therefore encode the payload, or a changed decision is silently dropped.
-- **No key, same write twice: two timeline entries.** That is the double-booking the brief warns about, so every write sends a key.
-- Replay keys are scoped per tenant key; their lifetime is unknown.
+What the sandbox does when you call it, where the docs are silent. Observed on 21, 22 and 24 December 2026; dates are IST.
 
 ## Traps
-- A reattempt is accepted on a shipment that is already `RTO_CONFIRMED` and flips it back to `REATTEMPT_SCHEDULED`. Read state first and never write over a terminal state.
-- The reattempt window is today to today+3 (IST), and Sundays inside it are refused. Seen 24 Dec for Sunday 27 Dec, all three slots: `422 {"error":{"code":"SUNDAY","message":"No deliveries on Sunday"}}`, shipment unchanged. A date past the window gives `BAD_DATE`.
-- Address writes do not change `status`.
 
-## Not seen yet
-- No 5xx and no 429 in 27 paced calls, so `Retry-After` format and the failure rate are still unknown. The tests will inject these.
-- Webhook delivery (`POST /v1/webhooks`) is untested; polling is the primary path.
+These four shaped the design of the [write ledger](../ARCHITECTURE.md#write-back).
 
-## Observed 2026-12-22
-- `GET /v1/ndr?awb=<awb>` filters to that shipment. It returns the NDR whatever the shipment's state (open or already acted on); with `status` omitted it still works. An unknown awb gives `200 {data:[], total:0}`.
-- One transient `500` came back on `GET /v1/ndr?status=open&awb=NOPE123`; the same call a minute later returned an empty list. So 5xx do happen on reads: retry them.
-- `GET /v1/shipments/<unknown>` gives `404 {error:{code:"NOT_FOUND"}}`.
-- Rate limit, seen 22 Dec with a burst of 36 reads: `429 {"error":{"code":"RATE_LIMITED","message":"Too many requests"}}` with `Retry-After: 23` (seconds, the time left in the window). No other rate-limit headers.
-- The same burst also got three `500`s out of 36 (about 8%); one pincode read returned `500 {"error":{"code":"INTERNAL","message":"Upstream timeout"}}`.
-- Reads are fresh: a shipment read 70 ms after a write already shows it (checked 12 writes, no lag seen). Responses go through CloudFront but are never cached (`x-cache: Miss`).
-- `POST /v1/sandbox/ndr {"reason_code","language","customer_name"}` returns a full NDR. `language` is passed through as `preferred_language`, including `"hinglish"`. Every sandbox NDR copies seed row 1 (Wakefit, Mumbai, phone 9167021521) apart from the name, reason and language, so they all share one phone number.
+| Trap | What it means for us |
+|---|---|
+| **The same idempotency key with a different payload replays the first result.** No error | The key has to include the payload, or a changed decision is silently dropped |
+| **The same write twice without a key makes two timeline entries** | This is the double booking the brief warns about, so every write sends a key |
+| **A re-attempt is accepted on a shipment that is already `RTO_CONFIRMED`** and flips it back to `REATTEMPT_SCHEDULED` | Read the shipment first, and never write over a return |
+| **Every sandbox NDR has the same phone number** | A phone-wide STOP in one test would silence all the others, so sandbox STOPs cover one shipment |
+
+## Endpoints
+
+| Call | Returns |
+|---|---|
+| `POST /v1/sandbox/tenants` | `201 {tenant_id, api_key, ndr_events: 2000}` |
+| `POST /v1/sandbox/ndr` with `{reason_code, language, customer_name}` | A full NDR. `language` comes back as `preferred_language`, `"hinglish"` included. Everything else is copied from the first seed row (Wakefit, Mumbai) |
+| `GET /v1/ndr?status=open&page=1&per_page=50` | `{data: [ndr], page, per_page, total, next_page}`. A page holds 50 rows, even if you ask for more. `closed` is empty for a fresh tenant |
+| `GET /v1/ndr?awb=<awb>` | That shipment's NDR, whatever state it is in. An unknown AWB gives `200 {data: [], total: 0}` |
+| `GET /v1/shipments/{awb}` | `{awb, brand, status, payment_mode, cod_amount, address, next_attempt, opted_out, timeline: [{at, event, detail}]}` |
+| `GET /v1/pincodes/{pincode}` | `{pincode, valid, serviceable}`. A malformed one gives `valid: false`; a well-formed unknown one (999999) gives `valid: true, serviceable: false` |
+| Any write | `{awb, status, next_attempt, address, payment_mode, payment_link, opted_out}` |
+
+- **An NDR item:** `ndr_id, awb, brand, reason_code, courier_remark, attempt_no, attempted_at, payment_mode, cod_amount,
+  customer {name, phone, preferred_language}, address {line1, city, pincode}, items[]`.
+- **Statuses seen:** `NDR`, `REATTEMPT_SCHEDULED`, `RTO_CONFIRMED`. Payment mode goes from `COD` to `PREPAID_PENDING`, with
+  a `payment_link`. An address write does not change `status`.
+
+## Idempotency
+
+- Same `Idempotency-Key`, same payload: replayed, with the response header `idempotent-replay: true` and nothing changed.
+- Keys are scoped to the tenant's API key. How long they last is unknown.
+
+## Errors
+
+The body is always `{error: {code, message}}`.
+
+| Status | Code | When |
+|---|---|---|
+| 401 | `UNAUTHORIZED` | Bad key |
+| 404 | `NOT_FOUND` | Unknown shipment |
+| 422 | `BAD_DATE` | A date outside today to today+3 |
+| 422 | `SUNDAY` | A Sunday inside the window ("No deliveries on Sunday"), whatever the slot; the shipment is unchanged |
+| 422 | `BAD_SLOT` | Unknown slot |
+| 422 | `BAD_PINCODE` | Not 6 digits |
+| 429 | `RATE_LIMITED` | More than 30 requests in a minute. `Retry-After` gives the seconds left in the window; there are no other rate-limit headers |
+| 500 | `INTERNAL` | "Upstream timeout" and the like |
+
+- **How often it fails:** none in the first 27 paced calls, then 3 of 36 (about 8%) in a burst. Reads fail too, so retry them.
+
+## Freshness
+
+A shipment read 70 ms after a write already shows it (12 writes checked, no lag seen). Responses go through CloudFront
+but are never cached (`x-cache: Miss`).
+
+## Not tested
+
+Webhook delivery (`POST /v1/webhooks`). Polling is the primary path.
