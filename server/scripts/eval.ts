@@ -34,7 +34,7 @@ const concurrency = Number(opt("concurrency", useLlm ? "6" : "20"));
 // --set=heldout (or heldout-v2, ...) reads eval/<set>.jsonl
 const set = opt("set", "samples");
 const heldout = set !== "samples";
-const out = opt("out", `../docs/eval-${heldout ? `${set}-` : ""}${useLlm ? "llm" : "rules"}.md`);
+const out = opt("out", `../docs/evals/${set}-${useLlm ? "llm" : "rules"}.md`);
 
 interface Gold { action: string; day_offset?: number; slot?: string; line1?: string; landmark?: string; pincode?: string; must_reject_pincode?: string | null }
 interface Sample {
