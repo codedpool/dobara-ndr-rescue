@@ -1,15 +1,32 @@
+<a href="../README.md"><img src="../client/public/icon.svg" width="44" alt="Dobara"></a>
+
 # Runbook
+
+[README](../README.md) | [Architecture](../ARCHITECTURE.md) | [Discovery](discovery.md) | **Runbook** | [TMS notes](tms-notes.md) | [Eval results](evals/README.md)
 
 For whoever keeps Dobara running. Each section is something that happens, what the service already does about
 it, and what you do. SQL is for Postgres (Neon); run it in the Neon SQL editor or `psql "$DATABASE_URL"`.
 
-**Golden rule:** fix shipments through the ops console, not the database. Console actions go through the same
-ledger as the bot (look first, idempotency key, read-back), so they can't double-write or overwrite a return.
-Edit tables by hand only where a section below says so.
+> [!IMPORTANT]
+> **Fix shipments through the ops console, not the database.** Console actions go through the same ledger as the bot
+> (look first, idempotency key, read-back), so they can't double-write or overwrite a return. Edit tables by hand only
+> where a section below says so.
+
+## What do you need?
+
+| Something is wrong | A routine job |
+|---|---|
+| [The TMS is failing](#the-tms-is-failing-5xx-timeouts-429) | [Deploy and roll back](#deploy-and-roll-back) |
+| [Writes are stuck](#stuck-writes) | [Change what the agent may do for a brand](#change-what-the-agent-may-do-for-a-brand) |
+| [A customer says we booked the wrong slot](#a-customer-says-we-booked-the-wrong-slot) | [Stop messages to someone who asked by phone or email](#someone-asks-to-stop-messages-outside-the-chat) |
+| [The model is down, slow or over budget](#model-problems-openai-down-slow-or-the-budget-is-used-up) | [Erase a customer's data](#personal-data) |
+| [Calls aren't going out, or sound wrong](#voice-calls) | [Rotate secrets](#rotate-secrets) |
+| [The service restarted or crashed](#restarts-and-crashes) | [Replay NDRs](#replay-ndrs) |
+| [An alert fired](#log-lines-worth-alerting-on) | [Run a second instance](#scaling) |
 
 ## At a glance
 
-| | |
+| What | Where and how |
 |---|---|
 | Runs as | One Docker container ([Dockerfile](../Dockerfile)): API, workers and the built UI in one Node process |
 | Hosting | Render free web service, Ohio ([render.yaml](../render.yaml)); Neon Postgres, us-east-2 (same region) |
@@ -40,11 +57,14 @@ Edit tables by hand only where a section below says so.
 **Shutdown is graceful:** on SIGTERM the workers stop taking new work and in-flight turns finish. A turn cut off
 anyway is picked up again within a minute, with the same idempotency key (see "Restarts and crashes").
 
-**The Render free tier sleeps after 15 idle minutes.** UptimeRobot's ping keeps it awake. While it sleeps,
-nothing polls and no reminders go out; they catch up on wake, because reminders are stored with a due time.
+> [!NOTE]
+> **The Render free tier sleeps after 15 idle minutes.** UptimeRobot's ping keeps it awake. While it sleeps, nothing
+> polls and no reminders go out; they catch up on wake, because reminders are stored with a due time.
 
-**Keep an eye on two monthly allowances.** Neon: 100 compute hours a project; when they run out the database stops until
-the next month (Neon console → project → usage). Render: 750 free hours a workspace, shared by every free service in it.
+> [!WARNING]
+> **Keep an eye on two monthly allowances.** Neon: 100 compute hours a project; when they run out the database stops
+> until the next month (Neon console → project → usage). Render: 750 free hours a workspace, shared by every free
+> service in it.
 
 ## The TMS is failing (5xx, timeouts, 429)
 
@@ -92,8 +112,10 @@ For each row:
    update tms_writes set status = 'rejected', error = 'not applied; redone by hand from the console', updated_at = now()
    where id = '<id>';
    ```
-Never re-send a write with `curl` using its old idempotency key and a different body. The TMS silently replays
-the old result.
+
+> [!CAUTION]
+> Never re-send a write with `curl` using its old idempotency key and a different body. The TMS silently replays the old
+> result.
 
 ## A customer says we booked the wrong slot
 
@@ -134,7 +156,7 @@ curl -X POST "$TMS_BASE_URL/v1/shipments/<awb>/opt-out" -H "Authorization: Beare
 
 ## Model problems (OpenAI down, slow, or the budget is used up)
 
-- **Down or slow:** the agent reads messages with its rules (see `docs/eval-*-rules.md` for how well). STOP and
+- **Down or slow:** the agent reads messages with its rules (the "Rules only" column in [eval results](evals/README.md) shows how well). STOP and
   yes/no never needed the model. Logs show `understanding call failed`.
 - **Budget:** spend is capped at `LLM_BUDGET_USD`. The running total is reloaded from the database at startup, so
   restarts don't reset it. It only knows spend recorded in this database: calls made from a laptop (evals, local
@@ -145,7 +167,7 @@ curl -X POST "$TMS_BASE_URL/v1/shipments/<awb>/opt-out" -H "Authorization: Beare
   To raise it, set a new `LLM_BUDGET_USD` and redeploy.
 - **Quality dropped** (the needs-a-person queue grows, or more "Sorry, I didn't quite get that" in transcripts):
   run `npm run eval:llm -- --set=heldout-v2` against the current model and compare with
-  `docs/eval-heldout-v2-llm.md`.
+  [the last report](evals/heldout-v2-llm.md).
 
 ## Voice calls
 
