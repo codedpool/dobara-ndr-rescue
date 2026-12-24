@@ -1,8 +1,26 @@
+<a href="README.md"><img src="client/public/icon.svg" width="44" alt="Dobara"></a>
+
 # Architecture
 
-How Dobara, the NDR rescue agent, is put together, and why. Operating it is in [runbook.md](docs/runbook.md). The short version: one Node process holds a deterministic
-dialogue state machine. A language model only reads customer messages into a fixed form. Every TMS write goes
-through a ledger that can survive a lost response. The README covers setup; this document covers the design.
+[README](README.md) | **Architecture** | [Discovery](docs/discovery.md) | [Runbook](docs/runbook.md) | [TMS notes](docs/tms-notes.md) | [Eval results](docs/evals/README.md)
+
+How Dobara, the NDR rescue agent, is put together, and why. In short:
+
+- One Node process holds a deterministic dialogue state machine.
+- A language model only reads customer messages into a fixed form. It never writes a reply.
+- Every TMS write goes through a ledger that can survive a lost response.
+
+| To understand | Read |
+|---|---|
+| The parts and how they connect | [Shape of the system](#shape-of-the-system) |
+| What happens to a failed delivery | [Life of an NDR](#life-of-an-ndr) |
+| What happens to a reply, and what the model may do | [Life of a customer message](#life-of-a-customer-message) |
+| Why nothing is booked twice | [Write-back](#write-back) |
+| How the brief's rules are enforced | [Safety layers](#safety-layers) |
+| Calls, brands and the desk | [Voice calls](#voice-calls), [Brand rules](#brand-rules), [Ops console](#ops-console-and-human-takeover) |
+| What is stored | [Data model](#data-model) |
+| What breaks, and what we gave up | [Failure modes](#failure-modes), [Trade-offs](#trade-offs) |
+| How it is tested | [Testing](#testing) |
 
 ## Shape of the system
 
@@ -28,7 +46,16 @@ flowchart LR
   Voice <--> Speech[(Rumik · Cartesia<br/>OpenAI transcribe)]
   Orch <--> DB[(Postgres / Neon)]
   Events --> UI[React client:<br/>console, chat, calls, demo]
+  classDef outside fill:#f7dc2b,stroke:#14245e,color:#14245e
+  classDef core fill:#1f3a93,stroke:#14245e,color:#ffffff
+  classDef part fill:#e6ecfb,stroke:#1f3a93,color:#14245e
+  style Server fill:none,stroke:#6f8fe0,stroke-width:2px
+  class TMS,LLM,Speech,DB,UI outside
+  class Orch,Dlg,Ledger core
+  class Poll,Hooks,Chat,Console,Voice,Brands,Und,Client,Events part
 ```
+
+Yellow is outside the process, dark blue is where decisions are made and written.
 
 | Part | File | Job |
 |---|---|---|
@@ -113,6 +140,8 @@ sequenceDiagram
 
 ### The model's job is narrow
 
+<p align="center"><img src="docs/images/code-decides.png" width="720" alt="The message as a form with the surname and phone inked out. Beside it the code ticks off the date, the pincode and the brand's rule, then picks the Hinglish reply card."></p>
+
 The model fills one form ([schema](server/src/agent/understand.ts)): language, script, intent, the
 customer's own day words, slot, house line, landmark, pincode, confidence. It never writes a reply, and a
 date it suggests is only a last resort (below).
@@ -155,6 +184,8 @@ date it suggests is only a last resort (below).
 - **Three unclear messages in a row hand over to ops** rather than loop.
 
 ## Write-back
+
+<p align="center"><img src="docs/images/one-booking.png" width="720" alt="Dobara asks the courier to book the same slot again. The courier's note says it already has it, and the list still shows one booking."></p>
 
 The brief's hardest requirement: the TMS sometimes loses the response to a write that succeeded.
 [ledger.ts](server/src/tms/ledger.ts) handles every write, from the bot and from humans alike:
@@ -339,6 +370,6 @@ only ever use the key's hash.
 - **Conversation evals** ([server/scripts/eval.ts](server/scripts/eval.ts)) replay scripted conversations
   through the real orchestrator and score what reached the TMS: the 300 public samples, and held-out sets written
   from the brief alone, without sight of the agent code. Reports carry a confusion matrix, 95% intervals and
-  cost per rescue, and are in `docs/eval-*.md`.
+  cost per rescue, and are in [docs/evals](docs/evals/README.md).
 - **Live check** ([server/scripts/live-check.ts](server/scripts/live-check.ts)) creates fresh NDRs in the real
   sandbox and talks to them through the grader's hooks.
