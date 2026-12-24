@@ -1,4 +1,8 @@
+<a href="../README.md"><img src="../client/public/icon.svg" width="44" alt="Dobara"></a>
+
 # Discovery: NDR rescue pilot
+
+[README](../README.md) | [Architecture](../ARCHITECTURE.md) | **Discovery** | [Runbook](runbook.md) | [TMS notes](tms-notes.md) | [Eval results](evals/README.md)
 
 About 18% of Dellivery's cash-on-delivery shipments fail on the first attempt. Each one that ends as a return to origin (RTO) costs the brand ₹150 to ₹200 in freight, and brands are leaving over RTO rates. This pilot puts an agent between the failed attempt and the return: it messages the customer within minutes, in their language, fixes what it can, and writes the result into the TMS before the courier's next run.
 
