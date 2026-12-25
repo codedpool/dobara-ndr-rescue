@@ -102,6 +102,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
   box-decoration-break: clone; -webkit-box-decoration-break: clone;
 }
 
+/* a phone zooms the page into any box with smaller type than this, and a thumb needs the height */
+@media (max-width: 860px) {
+  .input, .select, .textarea { font-size: 16px; min-height: 44px; }
+  .btn { min-height: 42px; }
+}
+
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 

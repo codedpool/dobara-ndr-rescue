@@ -9,7 +9,7 @@
   background: var(--wall) url("../assets/wallpaper.svg") 0 0 / 240px 240px;
 }
 /* on anything wider than a phone, the phone sits in the street */
-@media (min-width: 700px) {
+@media (min-width: 700px) and (min-height: 481px) {
   .wa-stage > .wa-phone { width: 460px; height: calc(100dvh - 40px); border: 9px solid var(--ink-strong); border-radius: 34px; }
 }
 .wa-stage > .wa-phone, .try-phone > .wa-phone { view-transition-name: phone; }

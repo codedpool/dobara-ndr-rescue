@@ -49,4 +49,4 @@
 /* less sky on the left of squarer windows, so the moon comes in */
 @media (max-aspect-ratio: 3/2) { .backdrop[data-scene="chat"] [data-a="moon"] { transform: translate(calc(var(--u) * -420), calc(var(--u) * 10)); } }
 /* a phone is all chat: nothing to see outside it */
-@media (max-width: 699px) { .wa-stage > .backdrop { display: none; } }
+@media (max-width: 699px), (max-height: 480px) { .wa-stage > .backdrop { display: none; } }

@@ -54,13 +54,15 @@
   .brand-preview { display: none; }
 }
 @media (max-width: 700px) {
-  .brands { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .brands { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .brand-list { grid-template-rows: auto; border-right: 0; border-bottom: 1.5px solid var(--rule-strong); }
   .brands h1, .brand-list small { display: none; }
   .brand-list ul { display: flex; overflow-x: auto; }
   .brand-list button { display: block; white-space: nowrap; border-left: 0; border-bottom: 4px solid transparent; }
 .brand-list button[aria-current] { border-bottom-color: var(--ink); }
   .tone-picks { grid-template-columns: 1fr; }
+  .lang-picks span { min-height: 42px; border-radius: 21px; }
+  .switch-row { min-height: 42px; }
 }
 
 /* ---- does the courier go there? ---- */

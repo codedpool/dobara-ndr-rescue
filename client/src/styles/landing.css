@@ -148,3 +148,8 @@
   .landing { --words: 340px; }
   .landing-words, .bills, .lane { left: 32px; right: 32px; }
 }
+/* a phone on its side: the headline and the two posters, nothing in between */
+@media (max-height: 480px) and (min-aspect-ratio: 23/20) {
+  .landing-lede, .bill-what, .lane-caption { display: none; }
+  .bills h2 { color: var(--ink-strong); }
+}

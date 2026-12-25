@@ -3,7 +3,7 @@
    a queue sorted by what needs a person, the transcript in the customer's own chat look, and the shipment as a
    waybill with its outcome stamped across it. */
 
-.shell { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }
+.shell { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }
 .topbar {
   display: flex; align-items: stretch; gap: 28px;
   padding: 0 20px; height: 56px; background: var(--ink); color: #fff;
@@ -22,8 +22,17 @@
 .btn-onink { background: transparent; color: #fff; border-color: transparent; min-height: 32px; padding: 0 10px; }
 .btn-onink:hover { border-color: transparent; background: rgba(255, 255, 255, 0.14); }
 .topbar .btn { white-space: nowrap; }
-@media (max-width: 600px) { .topbar { gap: 10px; padding: 0 12px; } .me-name { display: none; } .tab { padding: 0 8px; } }
-@media (max-width: 420px) { .wordmark .wm-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+.out-icon { display: none; }
+@media (max-width: 600px) {
+  .topbar { gap: 8px; padding: 0 6px 0 12px; }
+  .tabs { flex: 1; min-width: 0; gap: 0; }
+  .tab { padding: 0 clamp(6px, 2.4vw, 10px); }
+  .me-name { display: none; }
+  .btn-onink { width: 44px; min-height: 44px; padding: 0; }
+  .out-icon { display: block; }
+  .out-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+@media (max-width: 480px) { .wordmark .wm-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
 
 .desk { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; min-height: 0; }
 @media (max-width: 860px) {
@@ -104,6 +113,34 @@
 .desk-head .actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .desk-back { padding: 0 6px; }
 @media (min-width: 861px) { .desk-back { display: none; } }
+/* phones: the name gets the whole line, what you can do sits under it */
+@media (max-width: 600px) {
+  .desk-head { flex-wrap: wrap; gap: 2px 8px; padding: 8px 12px 4px 8px; }
+  .desk-head-text { flex: 1; }
+  .desk-back { width: 44px; min-height: 44px; padding: 0; }
+  .desk-head .actions { flex-basis: 100%; margin: 0; padding-left: 44px; justify-content: flex-start; gap: 4px 8px; }
+  .desk-head .actions .btn-quiet { min-height: 40px; }
+  .messages .wa-msg { max-width: 86%; }
+  .takeover-bar { gap: 12px; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); }
+  .docket { margin: 12px; }
+}
+@media (max-width: 860px) {
+  .segmented button, .side .segmented button { min-height: 42px; }
+  .qgroup-head button { min-height: 42px; }
+}
+@media (max-width: 350px) {
+  .topbar { gap: 4px; padding-left: 8px; }
+  .tab { padding: 0 5px; font-size: var(--t-sm); }
+  .btn-onink { width: 36px; }
+  .desk-head .actions .btn-quiet { padding: 0 4px; }
+  .desk-head .actions { padding-left: 8px; flex-wrap: nowrap; }
+}
+/* a phone on its side: the list and the words get the height */
+@media (max-height: 480px) {
+  .topbar { height: 46px; }
+  .desk-head { min-height: 50px; padding-block: 2px; }
+  .takeover-bar { padding-block: 6px; }
+}
 
 .messages {
   overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 2px;
@@ -214,7 +251,7 @@
 
 /* ---- login: the desk copy, on the same wall after dark ---- */
 
-.login { position: relative; isolation: isolate; overflow: hidden; height: 100dvh; min-height: 440px; display: grid; align-items: center; padding: 72px clamp(16px, 8vw, 150px) 24px; background: var(--ink-strong); }
+.login { position: relative; isolation: isolate; overflow: hidden; min-height: 100dvh; display: grid; align-items: center; padding: 72px clamp(16px, 8vw, 150px) 24px; background: var(--ink-strong); }
 .login .page-brand { color: #fff; }
 .login .page-brand:focus-visible { outline-color: var(--marker); }
 .login-sheet { width: min(430px, 100%); view-transition-name: desk; }

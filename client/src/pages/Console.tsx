@@ -50,7 +50,10 @@ export function ConsoleApp({ path }: { path: string }) {
         </nav>
         <div className="me">
           <span className="me-name" title={`Signed in as ${me}`}>{me}</span>
-          <button className="btn btn-onink" onClick={logout}>Sign out</button>
+          <button className="btn btn-onink" onClick={logout} title="Sign out">
+            <svg className="out-icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M8 3H4v14h4M9 10h8M14 6.500 17.500 10 14 13.500" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <span className="out-text">Sign out</span>
+          </button>
         </div>
       </header>
       {onMetrics ? <MetricsPage /> : onBrands ? <BrandsPage /> : <Desk me={me} selected={selected} tick={tick} />}
