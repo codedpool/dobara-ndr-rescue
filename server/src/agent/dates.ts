@@ -158,6 +158,20 @@ export type DayResult =
   | { ok: true; date: string; offset: number }
   | { ok: false; reason: "none" | "sunday" | "out_of_window" | "past"; date?: string };
 
+const AWAY = "(?<![\\p{L}\\p{M}])(?:not\\s+(?:be\\s+)?(?:at\\s+home|home|available|there|here|in\\s+town|possible|free|going\\s+to\\s+be)|won'?t\\s+be|can'?t|cannot|busy|out\\s+of\\s+(?:town|station)|travell?ing|(?:ghar\\s+)?(?:pe|par)\\s+(?:nahi|nahin|nhi)|(?:nahi|nahin|nhi)\\s+(?:rah\\S+|hoon|hu|hun|mil\\S+)|bahar\\s+(?:hoon|hu|hun|rah\\S+)|घर\\s+पर\\s+नहीं|नहीं\\s+(?:रह\\S+|हूँ|हूं|मिल\\S+))(?![\\p{L}\\p{M}])";
+/**
+ * "Thursday evening please, tomorrow I am not at home": a day named only to rule it out. Used when the message names
+ * another day too: "kal ghar pe nahi hoon, guard ko de do" is still about tomorrow, and so is "kal subah busy hoon,
+ * shaam ko aana", which rules out a time and not the day.
+ */
+function awayOn(text: string, pos: number): boolean {
+  if (new RegExp(`${AWAY}\\s+(?:on\\s+)?$`, "iu").test(text.slice(0, pos))) return true;
+  const rest = text.slice(pos).replace(/^[^\s,.;]+/, "");
+  const away = new RegExp(AWAY, "iu").exec(rest);
+  const end = new RegExp(CLAUSE_END, "iu").exec(rest);
+  return away !== null && !(end && end.index < away.index) && !findPhrases(rest.slice(0, away.index), SLOT_WORDS.map(([w]) => w)).length;
+}
+
 /** Which calendar day did the customer mean? The last non-negated mention wins ("aaj nahi, kal"). */
 export function parseDay(raw: string, now: Date = new Date()): DayResult {
   const text = respell(dayText(raw), DAY_SPELLINGS);
@@ -231,7 +245,8 @@ export function parseDay(raw: string, now: Date = new Date()): DayResult {
     candidates.push({ pos: m.index!, date: `${y}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}` });
   }
 
-  const pick = candidates.sort((a, b) => b.pos - a.pos)[0];
+  const free = candidates.filter((c) => !awayOn(text, c.pos));
+  const pick = (free.length ? free : candidates).sort((a, b) => b.pos - a.pos)[0];
   if (!pick) return { ok: false, reason: "none" };
   return classify(pick.date, today.ymd);
 }

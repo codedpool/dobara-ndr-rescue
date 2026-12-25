@@ -171,3 +171,16 @@ describe("kal: tomorrow, or yesterday", () => {
   });
 });
 
+describe("a day named only to rule it out", () => {
+  const MONDAY = new Date("2026-12-21T04:30:00Z");
+  it("the other day is the one they want", () => {
+    for (const t of ["Thursday evening please, tomorrow I am not at home", "come thursday, I'm not available tomorrow", "guruvar shaam ko, kal main ghar pe nahi hoon", "thursday theek hai kal busy hoon", "गुरुवार को आना, कल मैं घर पर नहीं हूँ", "tomorrow I can't, thursday works"]) {
+      expect(parseDay(t, MONDAY), t).toMatchObject({ ok: true, date: "2026-12-24" });
+    }
+  });
+  it("named alone, or with only part of it ruled out, the day still stands", () => {
+    for (const t of ["kal main ghar pe nahi hoon, guard ko de do", "kal subah busy hoon, shaam ko aana", "aaj busy hoon, kal bhej do"]) {
+      expect(parseDay(t, MONDAY), t).toMatchObject({ ok: true, date: "2026-12-22" });
+    }
+  });
+});
