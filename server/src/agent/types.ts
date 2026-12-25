@@ -55,6 +55,7 @@ export interface DialogueState {
   clarify: number;
   outcome: Outcome | null;
   decisions: number; // how many writes this conversation has made; feeds idempotency keys
+  held?: boolean; // the customer said yes to `pending`, and a person has to approve it before it is booked
   unserviceable?: number; // unserviceable pincodes the customer has given so far
 }
 

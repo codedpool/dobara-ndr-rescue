@@ -349,6 +349,8 @@ async function advance(prev: DialogueState, u: Understanding, text: string, ctx:
 
   // -- things that apply in every stage ---------------------------------------
   if (u.intent === "opt_out") return optOut(s, lang, ctx);
+  // the desk was about to approve a booking, and the customer has something to add: a person reads it first
+  if (s.held && u.intent !== "yes") return { state: { ...s, held: false }, replies: [], handoff: { reason: "the customer wrote again before the booking was approved" } };
   if (s.stage === "closed" || s.stage === "opted_out" || s.stage === "handed_off") return { state: s, replies: [] };
 
   if (u.intent === "abuse") return { state: done(s, "closed", "closed"), replies: [out("abuse_close")], handoff: { reason: "abusive customer" } };
@@ -640,6 +642,13 @@ async function execute(s: DialogueState, pending: Pending, lang: Lang, ctx: Ctx)
   const gone = expired(pending, ctx.now);
   if (gone && !ctx.underWay?.(pending)) {
     return { state: { ...s, stage: "collecting", pending: null, slots: {}, clarify: 0 }, replies: [render(gone, lang, params(s, lang, ctx))] };
+  }
+  if (pending.kind === "reattempt" && ctx.policy?.approval) {
+    return {
+      state: { ...s, stage: "handed_off", outcome: "handed_off", held: true, clarify: 0 },
+      replies: [render("reattempt_held", lang, { date: dateLabel(pending.date, lang), slot: SLOT_LABEL[lang][pending.slot] })],
+      handoff: { reason: "booking waiting for approval" },
+    };
   }
   const req: WriteRequest =
     pending.kind === "reattempt" ? { action: "reattempt", date: pending.date, slot: pending.slot }

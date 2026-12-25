@@ -279,7 +279,9 @@ changes.
 
 - **They bind the agent, not the desk.** A person can still do anything the TMS allows.
 - **A switched-off option is never mentioned.** If the customer asks for it anyway, the conversation goes to the desk.
-- **Re-attempt can't be switched off;** it is what the agent is for.
+- **Re-attempt can't be switched off;** it is what the agent is for. It can be **held for approval**: the customer's yes
+  goes to the desk with the agreed slot, one click books it and sends the customer the confirmation, and nothing is
+  written before that. If the customer writes something new first, a person has to read it before anything is booked.
 - **A brand without rules** gets every action, language and the standard tone. The evals run that way.
 
 ## Ops console and human takeover

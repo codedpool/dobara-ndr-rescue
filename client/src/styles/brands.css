@@ -14,7 +14,7 @@
 .brand-rules { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .brand-rules > header { padding: 14px 22px 12px; border-bottom: 1px solid var(--rule); }
 .brand-rules > header h2 { font-size: var(--t-xl); }
-.brand-fields { min-height: 0; overflow-y: auto; padding: 14px 22px; display: flex; flex-direction: column; gap: clamp(12px, 2.6dvh, 26px); scrollbar-width: thin; }
+.brand-fields { min-height: 0; overflow-y: auto; padding: 14px 22px; display: flex; flex-direction: column; gap: clamp(10px, 2dvh, 24px); scrollbar-width: thin; }
 .brand-fields fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
 .brand-fields legend { padding: 0; margin-bottom: 8px; font-family: var(--sign); font-stretch: 112%; font-weight: 700; color: var(--ink-strong); }
 .brand-rules > footer { display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid var(--rule); min-height: 62px; }

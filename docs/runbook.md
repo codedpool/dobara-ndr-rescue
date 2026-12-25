@@ -189,6 +189,10 @@ Use `/console/brands`. A change applies to the next message, in open conversatio
 brand asks for something to stop at once (say, returns), switch that action off: customers who ask for it go to the
 desk, where a person can still do it.
 
+**If the agent is booking wrong slots,** switch on "Hold each booking for approval". From then on every yes lands in the
+queue as "Booking waiting for approval": read the chat, then press *Approve and book*, or take over and agree another
+slot. The customer is told only once it is booked.
+
 ## Personal data
 
 - **What we hold:** name, phone, address and the transcript, in Postgres. Call audio is never stored.

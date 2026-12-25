@@ -66,7 +66,7 @@ The console shows all but RTO rate and re-attempt success, which need delivery o
 Start with two brands, watched daily. Week 1 is the baseline for the 4-week RTO and re-attempt targets.
 
 - **Stop immediately on** any double booking, any message after STOP, or any money promise.
-- **Wrong reschedules:** the desk audits 50 resolved conversations a day; above 2%, every re-attempt goes to a person before writing.
+- **Wrong reschedules:** the desk audits 50 resolved conversations a day; above 2%, every re-attempt goes to a person before writing (the brand's "hold each booking for approval" switch).
 - **Reach:** share contacted within 30 minutes of sending hours, reply rate, rescued %.
 - **Desk load:** hand-off rate (keep under 20% of conversations) and time to first human reply.
 - **Cost and complaints:** cost per rescue against ₹10; opt-out and complaint rates by language.

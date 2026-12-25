@@ -103,6 +103,7 @@ export function eventText(type: string, d: Record<string, unknown>): string {
     case "human_release": return `${String(d.agent ?? "Ops")} handed back to the bot`;
     case "human_lease_expired": return `${String(d.agent ?? "The person")} went quiet for 10 minutes; ${d.waiting ? "back in the queue" : "the agent carries on"}`;
     case "human_message": return `${String(d.agent ?? "Ops")} sent a message`;
+    case "booking_approved": return `${String(d.agent ?? "Ops")} approved the booking${d.ok === false ? `, but the TMS refused it (${String(d.reason ?? "")})` : ""}`;
     case "human_action": return `${String(d.agent ?? "Ops")}: ${act.toLowerCase()}${d.ok === false ? ` refused (${String(d.reason ?? "")})` : ""}`;
     case "human_resolved": return `${String(d.agent ?? "Ops")} marked it ${String(d.status ?? "resolved")}${d.note ? `: ${String(d.note)}` : ""}`;
     case "opted_out": return "Customer opted out (STOP)";

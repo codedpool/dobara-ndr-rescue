@@ -479,6 +479,14 @@ function Detail({ id, me, version }: { id: string; me: string; version: number }
       <aside className="side" aria-label="Shipment and history">
         <Docket d={d} phone={phone} onReveal={() => api<{ phone: string }>(`/api/console/conversations/${id}/contact`).then((r) => setPhone(r.phone), () => undefined)} />
 
+        {c.dialogue.held && c.dialogue.pending && !someoneElse && (
+          <section className="section">
+            <h2>Approve this booking</h2>
+            <p className="hint">{first} said yes to {describePending(c.dialogue.pending)}. Nothing is booked yet.</p>
+            <button className="btn btn-primary" onClick={() => run(() => post("approve"), `Booked. ${first} has been told.`)}>Approve and book</button>
+          </section>
+        )}
+
         {mine && (
           <section className="section">
             <h2>Change the shipment</h2>

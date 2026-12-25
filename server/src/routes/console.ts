@@ -148,7 +148,7 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
           ...summary(c, messages[messages.length - 1]),
           attemptNo: c.attemptNo, preferredLanguage: c.preferredLanguage, script: c.script, reminderDueAt: c.reminderDueAt, reminderSent: c.reminderSent,
           addressOnFile: { line1: c.state.onFile.line1, pincode: c.state.onFile.pincode, city: c.city },
-          dialogue: { stage: c.state.stage, pending: c.state.pending, slots: c.state.slots, clarify: c.state.clarify, decisions: c.state.decisions, lang: c.state.lang },
+          dialogue: { stage: c.state.stage, pending: c.state.pending, slots: c.state.slots, clarify: c.state.clarify, decisions: c.state.decisions, held: c.state.held ?? false, lang: c.state.lang },
         },
         // the agent may call while there is still something to settle
         canCall: (d.voice ?? false) && d.orch.policyFor(c.brand).calls && (c.status === "active" || c.status === "no_reply"),
@@ -206,6 +206,10 @@ export async function registerConsoleRoutes(app: App, d: ConsoleDeps): Promise<v
       const res = await d.orch.humanAction(id, agent, b);
       return { ok: res.ok, reason: res.reason ?? null, conversation: summary(res.conversation, undefined) };
     }, actionBody));
+    r.post("/conversations/:id/approve", withConv(async (id, agent) => {
+      const res = await d.orch.approve(id, agent);
+      return { ok: res.ok, reason: res.reason ?? null, conversation: summary(res.conversation, undefined) };
+    }));
     r.post("/conversations/:id/resolve", withConv(async (id, agent, b: { status: "resolved" | "closed"; note?: string }) => ({
       conversation: summary(await d.orch.humanResolve(id, agent, b), undefined),
     }), resolveBody));

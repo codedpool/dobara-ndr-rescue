@@ -220,6 +220,12 @@ export const T = {
     hi: (p) => `आज का वह समय निकल चुका है। कृपया कोई और समय या दिन चुनें (${p.dates})।`,
     ta: (p) => `இன்றைய அந்த நேரம் முடிந்துவிட்டது. வேறு நேரம் அல்லது நாளைத் தேர்ந்தெடுங்கள் (${p.dates}).`,
   },
+  reattempt_held: {
+    en: (p) => `Thank you. I've asked our team to book ${p.date}, ${p.slot}. You'll get a confirmation here once it's done.`,
+    hinglish: (p) => `Shukriya. Maine apni team se ${p.date}, ${p.slot} book karne ko kaha hai. Book hote hi aapko yahin confirmation mil jayega.`,
+    hi: (p) => `धन्यवाद। मैंने अपनी टीम से ${p.date}, ${p.slot} बुक करने को कहा है। बुक होते ही आपको यहीं पुष्टि मिल जाएगी।`,
+    ta: (p) => `நன்றி. ${p.date}, ${p.slot} பதிவு செய்ய எங்கள் குழுவிடம் கேட்டுள்ளேன். பதிவானதும் இங்கேயே உறுதிப்படுத்தல் வரும்.`,
+  },
   confirm_reattempt: {
     en: (p) => `To confirm: we'll attempt delivery on ${p.date}, ${p.slot}. Is that correct? (yes/no)`,
     hinglish: (p) => `Confirm karne ke liye: hum ${p.date}, ${p.slot} ko delivery try karenge. Kya ye sahi hai? (haan/nahi)`,

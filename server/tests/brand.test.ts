@@ -90,6 +90,30 @@ describe("an option the brand switched off is never offered", () => {
   });
 });
 
+describe("holding bookings for approval", () => {
+  const book = async (p: BrandPolicy, pending: Pending) => {
+    const { ctx, writes } = ctxFor(p);
+    return { r: await step({ ...initialState(ndr()), lang: "en", stage: "confirming", pending }, u({ intent: "yes" }), "yes", ctx), writes, ctx };
+  };
+  it("a yes goes to the desk and nothing is booked", async () => {
+    const { r, writes } = await book(policy({ approval: true }), { kind: "reattempt", date: "2026-12-22", slot: "evening" });
+    expect(writes).toEqual([]);
+    expect(r.state).toMatchObject({ stage: "handed_off", held: true, pending: { date: "2026-12-22", slot: "evening" } });
+    expect(r.handoff?.reason).toBe("booking waiting for approval");
+    expect(r.replies[0]).toMatch(/asked our team to book Tue 22 Dec, evening/);
+  });
+  it("only new slots are held; off by default", async () => {
+    expect((await book(policy({ approval: true }), { kind: "prepaid" })).writes).toEqual([{ action: "prepaid" }]);
+    expect((await book(policy(), { kind: "reattempt", date: "2026-12-22", slot: "evening" })).writes).toHaveLength(1);
+  });
+  it("if the customer adds something, a person reads it before anything is approved", async () => {
+    const { r, ctx } = await book(policy({ approval: true }), { kind: "reattempt", date: "2026-12-22", slot: "evening" });
+    expect((await step(r.state, u({ intent: "yes" }), "yes", ctx)).state.held).toBe(true);
+    const more = await step(r.state, u({ datePhrase: "Wednesday" }), "actually Wednesday", ctx);
+    expect(more).toMatchObject({ replies: [], state: { held: false }, handoff: { reason: "the customer wrote again before the booking was approved" } });
+  });
+});
+
 describe("a yes that comes too late", () => {
   const late = async (date: string, now: Date, extra: Partial<Ctx> = {}) => {
     const { ctx, writes } = ctxFor();

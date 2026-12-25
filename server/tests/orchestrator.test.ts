@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Orchestrator, OrchestratorError } from "../src/agent/orchestrator.js";
+import { DEFAULT_POLICY } from "../src/agent/brand.js";
 import { fastConfirm, heuristicUnderstand } from "../src/agent/understand.js";
 import type { Understanding } from "../src/agent/types.js";
 import { MemoryStore } from "../src/store/memory.js";
@@ -418,6 +419,45 @@ describe("Orchestrator: errors", () => {
     await expect(orch.handleMessage("00000000-0000-0000-0000-000000000000", "hi")).rejects.toMatchObject({ code: "not_found" });
   });
 });
+
+describe("Orchestrator: approving a held booking", () => {
+  const brands = { policyFor: () => ({ ...DEFAULT_POLICY, approval: true }) } as never;
+  const held = async (awb: string) => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const h = make({}, { brands });
+    const { conversation: c } = await h.orch.start(ndr({ awb }), "k", opts);
+    await h.orch.handleMessage(c.id, "kal subah");
+    const r = await h.orch.handleMessage(c.id, "haan");
+    expect(r.conversation).toMatchObject({ status: "handed_off", needsHuman: true, needsHumanReason: "booking waiting for approval" });
+    expect(tms.applied).toHaveLength(0);
+    return { ...h, id: c.id };
+  };
+
+  it("one click books it once and tells the customer", async () => {
+    const { orch, store, id } = await held("AWB0031");
+    const r = await orch.approve(id, "asha");
+    expect(r).toMatchObject({ ok: true, conversation: { status: "resolved", outcome: "reattempt", needsHuman: false } });
+    expect(tms.shipment("AWB0031").next_attempt).toEqual({ date: "2026-12-23", slot: "morning" });
+    expect((await store.listMessages(id)).at(-1)!.text).toMatch(/23 Dec/);
+    await expect(orch.approve(id, "ravi")).rejects.toThrow(/no booking waiting/);
+    expect(tms.appliedFor("AWB0031", "reattempt")).toHaveLength(1);
+  });
+
+  it("not once the slot has gone by, the customer has written again, or a colleague has it", async () => {
+    const a = await held("AWB0032");
+    clock = new Date("2026-12-24T05:00:00Z");
+    await expect(a.orch.approve(a.id, "asha")).rejects.toThrow(/gone by/);
+    const b = await held("AWB0033");
+    await b.orch.handleMessage(b.id, "actually parso shaam");
+    await expect(b.orch.approve(b.id, "asha")).rejects.toThrow(/no booking waiting/);
+    const c = await held("AWB0034");
+    await c.orch.takeover(c.id, "ravi");
+    await expect(c.orch.approve(c.id, "asha")).rejects.toThrow(/ravi is handling/);
+    expect(tms.applied).toHaveLength(0);
+    clock = new Date("2026-12-22T05:00:00Z");
+  });
+});
+
 describe("Orchestrator: an answer after we gave up", () => {
   it("the agent picks up where it was, and the case leaves the queue", async () => {
     clock = new Date("2026-12-22T05:00:00Z");

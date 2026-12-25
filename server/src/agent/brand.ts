@@ -14,6 +14,8 @@ export const policySchema = z.object({
   /** Languages the agent may reply in, whatever the customer writes in. */
   languages: z.array(z.enum(["en", "hinglish", "hi", "ta"])).min(1, "keep at least one language").default(["en", "hinglish", "hi", "ta"]).transform((l) => [...new Set(l)]),
   actions: z.object({ address: z.boolean().default(true), prepaid: z.boolean().default(true), rto: z.boolean().default(true) }).prefault({}),
+  /** Hold every re-attempt the customer agrees to until a person on the desk approves it. */
+  approval: z.boolean().default(false),
   /** May the agent ring customers of this brand? */
   calls: z.boolean().default(true),
 });

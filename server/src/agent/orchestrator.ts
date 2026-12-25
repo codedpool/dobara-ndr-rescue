@@ -731,11 +731,42 @@ export class Orchestrator {
       }
       const outcome = OUTCOME_OF[a.action];
       const c = await this.store.updateConversation(conv.id, {
-        state: { ...conv.state, decisions, stage: "done", outcome, pending: null },
+        state: { ...conv.state, decisions, stage: "done", outcome, pending: null, held: false },
         status: "resolved", outcome, resolvedAt: conv.resolvedAt ?? now, needsHuman: false, needsHumanReason: null, reminderDueAt: null,
         leaseUntil: new Date(now.getTime() + HUMAN_LEASE_MIN * 60_000),
       });
       return { conversation: c, ok: true };
+    });
+    this.announceConv(out.conversation);
+    return out;
+  }
+
+  /** The desk approves a booking the customer has already agreed to: it is written, and the customer is told. */
+  async approve(conversationId: string, agent: string): Promise<{ conversation: ConversationRecord; ok: boolean; reason?: string }> {
+    const out = await this.store.withLock(conversationId, async () => {
+      const conv = await this.mustGet(conversationId);
+      const now = this.clock();
+      const p = conv.state.pending;
+      if (conv.mode === "human" && conv.humanOwner !== agent && conv.leaseUntil && conv.leaseUntil > now) throw new OrchestratorError("conflict", `${conv.humanOwner} is handling this conversation`);
+      if (!conv.state.held || p?.kind !== "reattempt" || conv.status !== "handed_off") throw new OrchestratorError("conflict", "there is no booking waiting for approval here");
+      if (!classify(p.date, istNow(now).ymd).ok || slotHasPassed(p.date, p.slot, now)) throw new OrchestratorError("rejected", "that slot has gone by; take over and agree a new one");
+
+      const st: DialogueState = { ...conv.state, decisions: conv.state.decisions + 1, held: false };
+      const tms = this.deps.tmsFor(conv.tmsApiKey).withDeadline(Date.now() + (this.deps.turnBudgetMs ?? 25_000));
+      const r = await this.ledger.submit({ conversationId: conv.id, awb: conv.awb, tms, req: { action: "reattempt", date: p.date, slot: p.slot }, decision: st.decisions });
+      await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "booking_approved", detail: { agent, ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) } });
+      if (!r.ok) {
+        const c = await this.store.updateConversation(conv.id, { state: { ...st, pending: null }, needsHuman: true, needsHumanReason: `write failed: ${r.reason}` });
+        return { conversation: c, messages: [], ok: false, reason: r.reason };
+      }
+      const told = settled(st, p, st.lang ?? "en", this.policyFor(conv.brand));
+      const messages = this.screen(told.replies, st.lang ?? "en").texts;
+      for (const text of messages) await this.store.addMessage({ conversationId: conv.id, role: "agent", text, meta: { kind: "approved", agent } });
+      const c = await this.store.updateConversation(conv.id, {
+        state: told.state, status: "resolved", outcome: told.state.outcome, resolvedAt: now, needsHuman: false, needsHumanReason: null,
+        mode: "bot", humanOwner: null, leaseUntil: null, reminderDueAt: null, lastMessageAt: now,
+      });
+      return { conversation: c, messages, ok: true };
     });
     this.announceConv(out.conversation);
     return out;
@@ -750,7 +781,7 @@ export class Orchestrator {
       await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "human_resolved", detail: { agent, status: how.status, note: (how.note ?? "").slice(0, 500) } });
       return this.store.updateConversation(conv.id, {
         status: how.status, outcome: conv.outcome ?? (how.status === "closed" ? "closed" : null), resolvedAt: conv.resolvedAt ?? now,
-        needsHuman: false, needsHumanReason: null, reminderDueAt: null, state: { ...conv.state, stage: how.status === "closed" ? "closed" : "done" },
+        needsHuman: false, needsHumanReason: null, reminderDueAt: null, state: { ...conv.state, stage: how.status === "closed" ? "closed" : "done", held: false },
       });
     }));
   }

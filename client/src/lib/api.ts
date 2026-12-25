@@ -67,6 +67,8 @@ export interface ConversationDetail {
       slots: Record<string, string | undefined>;
       clarify: number;
       decisions: number;
+      /** The customer said yes; the booking waits for someone here to approve it. */
+      held: boolean;
       lang: string | null;
     };
   };
@@ -87,6 +89,7 @@ export interface BrandPolicy {
   tone: "standard" | "warm" | "formal";
   languages: Lang4[];
   actions: { address: boolean; prepaid: boolean; rto: boolean };
+  approval: boolean;
   calls: boolean;
 }
 export interface BrandRow {

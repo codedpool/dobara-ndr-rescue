@@ -16,11 +16,11 @@ const ACTIONS: { key: keyof BrandPolicy["actions"]; name: string; off: string }[
 ];
 
 const same = (a: BrandPolicy, b: BrandPolicy) =>
-  a.tone === b.tone && a.calls === b.calls && LANGS.every((l) => a.languages.includes(l) === b.languages.includes(l)) && ACTIONS.every((x) => a.actions[x.key] === b.actions[x.key]);
+  a.tone === b.tone && a.calls === b.calls && a.approval === b.approval && LANGS.every((l) => a.languages.includes(l) === b.languages.includes(l)) && ACTIONS.every((x) => a.actions[x.key] === b.actions[x.key]);
 
 const changedFromDefault = (p: BrandPolicy) =>
   [p.tone !== "standard" && TONES.find((t) => t.key === p.tone)!.name, p.languages.length < 4 && `${p.languages.length} ${p.languages.length === 1 ? "language" : "languages"}`,
-    !p.actions.address && "no address changes", !p.actions.prepaid && "no prepaid", !p.actions.rto && "no returns", !p.calls && "no calls"].filter(Boolean).join(", ");
+    !p.actions.address && "no address changes", !p.actions.prepaid && "no prepaid", !p.actions.rto && "no returns", p.approval && "bookings need approval", !p.calls && "no calls"].filter(Boolean).join(", ");
 
 export function BrandsPage() {
   const [rows, setRows] = useState<BrandRow[] | null>(null);
@@ -115,6 +115,7 @@ export function BrandsPage() {
           <fieldset>
             <legend>What it may do for a customer</legend>
             <Switch on locked name="Book a new delivery slot" note="Always on" />
+            <Switch on={draft.approval} name="Hold each booking for approval" note={draft.approval ? "Nothing is booked until someone on the desk approves it" : ""} onChange={(v) => edit({ approval: v })} />
             {ACTIONS.map((a) => <Switch key={a.key} on={draft.actions[a.key]} name={a.name} note={draft.actions[a.key] ? "" : a.off} onChange={(v) => edit({ actions: { ...draft.actions, [a.key]: v } })} />)}
             <Switch on={draft.calls} name="Call customers who don't reply" note={draft.calls ? "" : "Silence goes to the desk after one reminder"} onChange={(v) => edit({ calls: v })} />
           </fieldset>
