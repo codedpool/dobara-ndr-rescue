@@ -21,6 +21,17 @@ export function inSendWindow(t: Date, w: SendWindow): boolean {
   return m >= minutesOf(w.start) && m < minutesOf(w.end);
 }
 
+/** Minutes between two moments that fall inside the daily window: an attempt that fails at 21:30 starts counting at 07:00. */
+export function sendMinutesBetween(from: Date, to: Date, w: SendWindow): number {
+  let total = 0;
+  for (let t = nextWindowOpen(from, w); t < to; ) {
+    const close = new Date(t.getTime() + (minutesOf(w.end) - istMinutes(t)) * 60_000 - (t.getTime() % 60_000));
+    total += (Math.min(close.getTime(), to.getTime()) - t.getTime()) / 60_000;
+    t = nextWindowOpen(close, w);
+  }
+  return total;
+}
+
 /** The first moment at or after `t` when messaging is allowed. */
 export function nextWindowOpen(t: Date, w: SendWindow): Date {
   if (inSendWindow(t, w)) return t;

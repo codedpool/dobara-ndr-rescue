@@ -86,6 +86,12 @@ function pinLanguage(u: Understanding, lang: Lang | null): Understanding {
 
 const scriptOf = (l: Lang | null): string | null => (l === "hi" ? "devanagari" : l === "ta" ? "tamil" : l ? "latin" : null);
 
+/** When the delivery failed, from the TMS. A date we cannot read, or one in the future, is no use for measuring. */
+const attemptTime = (raw: string | undefined, now: Date): Date | null => {
+  const t = new Date(raw ?? "");
+  return Number.isNaN(t.getTime()) || t > now ? null : t;
+};
+
 export class Orchestrator {
   readonly ledger: WriteLedger;
   private readonly store: Store;
@@ -147,7 +153,7 @@ export class Orchestrator {
       brand: ev.brand, reasonCode: ev.reason_code, courierRemark: ev.courier_remark ?? null, customerName: ev.customer.name,
       customerPhone: ev.customer.phone, phoneHash, city: ev.address.city, codAmount: ev.cod_amount, attemptNo: ev.attempt_no,
       preferredLanguage: ev.customer.preferred_language, state: initialState(ctx), source: opts.source,
-      startedAt: now, status: suppressed ? "opted_out" : "active",
+      attemptedAt: attemptTime(ev.attempted_at, now), startedAt: now, status: suppressed ? "opted_out" : "active",
     };
     const conv = await this.store.createConversation(fresh);
     await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "conversation_started", detail: { reason: conv.reasonCode, brand: conv.brand, source: opts.source } });

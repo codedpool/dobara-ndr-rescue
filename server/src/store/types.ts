@@ -34,6 +34,8 @@ export interface ConversationRecord {
   source: ConvSource;
   reminderDueAt: Date | null;
   reminderSent: boolean;
+  /** When the delivery failed. Null if the TMS did not say. */
+  attemptedAt: Date | null;
   startedAt: Date;
   firstContactAt: Date | null;
   lastMessageAt: Date | null;
@@ -46,7 +48,7 @@ export type NewConversation = Pick<
   ConversationRecord,
   | "awb" | "ndrId" | "tmsApiKey" | "tmsKeyHash" | "brand" | "reasonCode" | "courierRemark" | "customerName" | "customerPhone" | "phoneHash"
   | "city" | "codAmount" | "attemptNo" | "preferredLanguage" | "state" | "source"
-> & Partial<Pick<ConversationRecord, "status" | "startedAt">>;
+> & Partial<Pick<ConversationRecord, "status" | "startedAt" | "attemptedAt">>;
 
 export interface MessageRecord {
   id: number;
@@ -175,6 +177,7 @@ export interface StatsRow {
   mode: ConversationRecord["mode"];
   leaseUntil: Date | null;
   source: ConvSource;
+  attemptedAt: Date | null;
   startedAt: Date;
   firstContactAt: Date | null;
   resolvedAt: Date | null;

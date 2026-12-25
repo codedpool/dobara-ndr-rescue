@@ -66,6 +66,7 @@ export const conversations = pgTable(
     source: text("source").notNull().default("poller"), // poller | eval | chat
     reminderDueAt: ts("reminder_due_at"),
     reminderSent: boolean("reminder_sent").notNull().default(false),
+    attemptedAt: ts("attempted_at"), // when the delivery failed, from the TMS
     startedAt: ts("started_at").notNull().defaultNow(),
     firstContactAt: ts("first_contact_at"),
     lastMessageAt: ts("last_message_at"),

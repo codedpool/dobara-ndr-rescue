@@ -294,8 +294,8 @@ changes.
 - **Human actions** (re-attempt, address, prepaid, RTO, close) go through the same ledger and the same date and
   pincode rules as the bot.
 - **Phone numbers are masked in the list.** Revealing one is logged with the person's name.
-- **Metrics**: share rescued (a customer-confirmed fix the TMS accepted), contact within 30 minutes, median and
-  p90 time to resolve, opt-outs, no-replies, items waiting for a person, breakdowns by language, reason and
+- **Metrics**: share rescued (a customer-confirmed fix the TMS accepted), contact within 30 minutes of the failed attempt
+  (sending hours only), median time to resolve, opt-outs, no-replies, items waiting for a person, breakdowns by language, reason and
   brand. Cost per rescued shipment uses actual model spend plus a stated per-message channel cost.
 - **Auth.** Console sessions and customer chat links are HMAC-signed tokens. The password is compared in constant
   time. Public endpoints (chat, demo) have per-conversation, per-IP and global rate limits.

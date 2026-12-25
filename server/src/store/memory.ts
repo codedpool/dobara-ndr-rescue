@@ -23,7 +23,7 @@ export class MemoryStore implements Store {
   async createConversation(n: NewConversation) {
     const now = new Date();
     const rec: ConversationRecord = {
-      id: randomUUID(), status: "active", startedAt: now, ...n,
+      id: randomUUID(), status: "active", startedAt: now, ...n, attemptedAt: n.attemptedAt ?? null,
       language: null, script: null, outcome: null, mode: "bot", humanOwner: null, leaseUntil: null, needsHuman: false, needsHumanReason: null,
       reminderDueAt: null, reminderSent: false, firstContactAt: null, lastMessageAt: null, lastCustomerAt: null, resolvedAt: null, updatedAt: now,
     };
@@ -147,7 +147,7 @@ export class MemoryStore implements Store {
       .map((c) => ({
         id: c.id, brand: c.brand, reasonCode: c.reasonCode, language: c.language, status: c.status, outcome: c.outcome, needsHuman: c.needsHuman,
         mode: c.mode, leaseUntil: c.leaseUntil,
-        source: c.source, startedAt: c.startedAt, firstContactAt: c.firstContactAt, resolvedAt: c.resolvedAt,
+        source: c.source, attemptedAt: c.attemptedAt, startedAt: c.startedAt, firstContactAt: c.firstContactAt, resolvedAt: c.resolvedAt,
         sent: this.msgs.filter((m) => m.conversationId === c.id && (m.role === "agent" || m.role === "human") && m.meta.channel !== "voice").length,
         llmUsd: this.llm.filter((l) => l.conversationId === c.id).reduce((a, l) => a + l.costUsd, 0),
         calls: this.calls.filter((k) => k.conversationId === c.id).length,

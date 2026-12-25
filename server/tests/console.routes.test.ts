@@ -154,7 +154,7 @@ describe("metrics", () => {
   it("counts rescues, time to resolve and cost per rescued shipment", () => {
     const t = (min: number) => new Date(Date.UTC(2026, 11, 22, 5, min));
     const row = (o: Partial<StatsRow>): StatsRow => ({
-      id: String(seq++), brand: "Wakefit", reasonCode: "CUSTOMER_NOT_REACHABLE", language: "en", status: "active", outcome: null, needsHuman: false, mode: "bot", leaseUntil: null, source: "poller",
+      id: String(seq++), brand: "Wakefit", reasonCode: "CUSTOMER_NOT_REACHABLE", language: "en", status: "active", outcome: null, needsHuman: false, mode: "bot", leaseUntil: null, source: "poller", attemptedAt: null,
       startedAt: t(0), firstContactAt: t(1), resolvedAt: null, sent: 2, llmUsd: 0.0002, calls: 0, callsAnswered: 0, voiceInr: 0, ...o,
     });
     const m = computeMetrics(
@@ -168,6 +168,12 @@ describe("metrics", () => {
       { usdInr: 85, msgCostInr: 0.12, gstRate: 0.18 },
     );
     expect(m).toMatchObject({ conversations: 5, contacted: 4, rescued: 2, rescuedPct: 50, rto: 1, noReply: 1, needsHuman: 1, contactedWithin30Pct: 75 });
+    // 21:30 and 06:00 IST: the clock starts at 07:00, when we may first write to anyone
+    const night = (attempt: string, contact: string) => computeMetrics([row({ attemptedAt: new Date(attempt), firstContactAt: new Date(contact) })], { usdInr: 85, msgCostInr: 0, gstRate: 0 }).contactedWithin30Pct;
+    expect(night("2026-12-21T16:00:00Z", "2026-12-22T01:35:00Z")).toBe(100);
+    expect(night("2026-12-22T00:30:00Z", "2026-12-22T02:15:00Z")).toBe(0);
+    expect(night("2026-12-21T15:20:00Z", "2026-12-22T01:45:00Z")).toBe(100); // 10 minutes in the evening, 15 in the morning
+    expect(night("2026-12-21T05:00:00Z", "2026-12-22T05:00:00Z")).toBe(0);
     expect(m.resolveMinutesMedian).toBe(20);
     expect(m.cost.messagesSent).toBe(10);
     expect(m.cost.channelInr).toBeCloseTo(10 * 0.12 * 1.18, 2);

@@ -6,7 +6,7 @@ import { buildOpener } from "../agent/dialogue.js";
 import { dateLabel, render, SLOT_LABEL, type Lang } from "../agent/i18n.js";
 import { validDates } from "../agent/dates.js";
 import { llmSpend } from "../agent/understand.js";
-import { computeMetrics, type CostModel } from "../console/metrics.js";
+import { computeMetrics, waitedMinutes, type CostModel } from "../console/metrics.js";
 import { readCookie, samePassword, sessionCookie, type Signer } from "../console/session.js";
 import type { ConversationEvents } from "../lib/events.js";
 import { logger } from "../lib/logger.js";
@@ -71,13 +71,12 @@ export const maskPhone = (p: string) => (p.length > 4 ? `${"•".repeat(Math.max
 
 /** What the list shows. No API key, no phone hash, phone masked. */
 export function summary(c: ConversationRecord, last: MessageRecord | undefined, now = new Date()) {
-  const firstContactMin = c.firstContactAt ? (c.firstContactAt.getTime() - c.startedAt.getTime()) / 60_000 : (now.getTime() - c.startedAt.getTime()) / 60_000;
   return {
     id: c.id, awb: c.awb, brand: c.brand, reason: c.reasonCode, remark: c.courierRemark, customerName: c.customerName, phone: maskPhone(c.customerPhone),
     city: c.city, codAmount: c.codAmount, language: c.language, status: c.status, outcome: c.outcome, mode: c.mode, humanOwner: c.humanOwner,
     leaseUntil: c.leaseUntil, needsHuman: c.needsHuman, needsHumanReason: c.needsHumanReason, stage: c.state.stage, source: c.source,
     startedAt: c.startedAt, firstContactAt: c.firstContactAt, lastMessageAt: c.lastMessageAt, lastCustomerAt: c.lastCustomerAt, resolvedAt: c.resolvedAt,
-    updatedAt: c.updatedAt, slaBreached: firstContactMin > 30,
+    updatedAt: c.updatedAt, slaBreached: waitedMinutes(c, now) > 30,
     lastMessage: last ? { role: last.role, text: last.text.length > 160 ? `${last.text.slice(0, 157)}...` : last.text, at: last.createdAt } : null,
   };
 }

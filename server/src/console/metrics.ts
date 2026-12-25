@@ -1,3 +1,4 @@
+import { sendMinutesBetween, type SendWindow } from "../agent/window.js";
 import { ARCHIVED, waitsForPerson, type StatsRow } from "../store/types.js";
 
 export interface CostModel {
@@ -17,7 +18,7 @@ export interface Metrics {
   /** Sandbox backlog closed in bulk without an answer. Not part of any other number here. */
   archived: number;
   contacted: number;
-  /** Share of contacted customers whose first message went out within 30 minutes of the NDR reaching us. */
+  /** Share of contacted customers messaged within 30 minutes of the failed attempt, counting only sending hours. */
   contactedWithin30Pct: number | null;
   active: number;
   resolved: number;
@@ -65,10 +66,16 @@ function breakdown(rows: StatsRow[], key: (r: StatsRow) => string): Breakdown[] 
   return [...m.values()].sort((a, b) => b.n - a.n);
 }
 
-export function computeMetrics(all: StatsRow[], cost: CostModel, now = new Date()): Metrics {
+export const DAY_WINDOW: SendWindow = { start: "07:00", end: "21:00" };
+
+/** How long the customer waited for our first message, in sending hours, from the failed attempt (or from when we heard of it). */
+export const waitedMinutes = (c: { attemptedAt: Date | null; startedAt: Date; firstContactAt: Date | null }, now: Date, w = DAY_WINDOW): number =>
+  sendMinutesBetween(c.attemptedAt ?? c.startedAt, c.firstContactAt ?? now, w);
+
+export function computeMetrics(all: StatsRow[], cost: CostModel, now = new Date(), window = DAY_WINDOW): Metrics {
   const rows = all.filter((r) => r.outcome !== ARCHIVED);
   const contacted = rows.filter((r) => r.firstContactAt);
-  const within30 = contacted.filter((r) => r.firstContactAt!.getTime() - r.startedAt.getTime() <= 30 * 60_000).length;
+  const within30 = contacted.filter((r) => waitedMinutes(r, now, window) <= 30).length;
   const rescued = rows.filter((r) => isRescued(r.outcome)).length;
   const durations = rows
     .filter((r) => r.status === "resolved" && r.resolvedAt)
