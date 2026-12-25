@@ -335,6 +335,7 @@ only ever use the key's hash.
 | Customer changes mind after a write | New decision number → new idempotency key → new write; the old one is never replayed |
 | Two messages arrive at once | Per-conversation lock serialises them |
 | Human takes over mid-turn | Lease re-checked inside the lock before sending |
+| The customer's yes comes after the slot has gone by | Checked again at the yes: nothing is booked, and the customer picks another slot |
 
 ## Trade-offs
 

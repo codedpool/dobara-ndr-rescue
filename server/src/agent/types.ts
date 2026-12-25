@@ -71,6 +71,8 @@ export interface Ctx {
   now: Date;
   checkPincode(pincode: string): Promise<{ valid: boolean; serviceable: boolean }>;
   execute(req: WriteRequest, state: DialogueState): Promise<WriteResult>;
+  /** Has this very booking already been sent, by a turn that was cut short? */
+  underWay?(pending: Pending): boolean;
   /** What the brand lets the agent say and do. Unset: the defaults, everything allowed. */
   policy?: BrandPolicy;
   /** Cash due at the door, for customers who ask. */

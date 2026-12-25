@@ -252,7 +252,10 @@ export class Orchestrator {
       detail: { intent: understanding.intent, language: understanding.language, source, stage: cur.state.stage, ...via },
     });
 
-    const result = await step(cur.state, understanding, text, this.makeCtx(cur, now, turnDeadline));
+    // only a turn that was cut short can find its own booking already sent
+    const sent = opts.again ? (await this.store.listWrites({ awb: cur.awb })).filter((w) => w.conversationId === cur.id && w.action === "reattempt" && w.status !== "rejected") : [];
+    const underWay = (p: Pending) => p.kind === "reattempt" && sent.some((w) => w.payload.date === p.date && w.payload.slot === p.slot);
+    const result = await step(cur.state, understanding, text, { ...this.makeCtx(cur, now, turnDeadline), underWay });
     if (Date.now() > turnDeadline) logger.warn({ conversationId: cur.id, ms: Date.now() - startedMs }, "turn ran past its budget");
     const st = result.state;
     const safe = this.screen(result.replies, st.lang ?? "en");

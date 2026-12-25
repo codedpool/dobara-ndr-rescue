@@ -271,13 +271,23 @@ function params(s: DialogueState, lang: Lang, { now, policy }: Setting, extra: P
 
 function reprompt(s: DialogueState, lang: Lang, at: Setting): string {
   const p = params(s, lang, at);
-  if (s.stage === "confirming" && s.pending) return confirmText(s.pending, lang);
+  if (s.stage === "confirming" && s.pending) {
+    const gone = expired(s.pending, at.now);
+    return gone ? render(gone, lang, p) : confirmText(s.pending, lang);
+  }
   switch (s.reason) {
     case "ADDRESS_ISSUE": return render("reprompt_address", lang, p);
     case "CUSTOMER_REFUSED": return render(allows(at.policy, "rto") ? "reprompt_refused" : "reprompt_schedule", lang, p);
     case "COD_NOT_READY": return render(allows(at.policy, "prepaid") ? "reprompt_cod" : "reprompt_schedule", lang, p);
     default: return render("reprompt_schedule", lang, p);
   }
+}
+
+/** A slot we read back earlier that can no longer be booked, and what to say about it. */
+function expired(pending: Pending, now: Date): TplKey | null {
+  if (pending.kind !== "reattempt") return null;
+  if (!classify(pending.date, istNow(now).ymd).ok) return "day_window";
+  return slotHasPassed(pending.date, pending.slot, now) ? "slot_passed" : null;
 }
 
 function confirmText(pending: Pending, lang: Lang): string {
@@ -625,6 +635,12 @@ async function collectAddress(s: DialogueState, u: Understanding, text: string, 
 async function execute(s: DialogueState, pending: Pending, lang: Lang, ctx: Ctx): Promise<StepResult> {
   // the brand may have changed its rules since we asked
   if (!allows(ctx.policy, pending.kind)) return { state: done(s, "handed_off", "handed_off"), replies: [render("handoff_ack", lang)], handoff: { reason: `${pending.kind} not allowed for this brand` } };
+  // the yes can come hours after the question: a slot that has gone by is not booked. A write already under way is
+  // finished whatever the time (see recoverUnanswered)
+  const gone = expired(pending, ctx.now);
+  if (gone && !ctx.underWay?.(pending)) {
+    return { state: { ...s, stage: "collecting", pending: null, slots: {}, clarify: 0 }, replies: [render(gone, lang, params(s, lang, ctx))] };
+  }
   const req: WriteRequest =
     pending.kind === "reattempt" ? { action: "reattempt", date: pending.date, slot: pending.slot }
     : pending.kind === "address" ? { action: "address", line1: pending.line1, landmark: pending.landmark, city: pending.city, pincode: pending.pincode }

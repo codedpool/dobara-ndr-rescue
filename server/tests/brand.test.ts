@@ -90,6 +90,33 @@ describe("an option the brand switched off is never offered", () => {
   });
 });
 
+describe("a yes that comes too late", () => {
+  const late = async (date: string, now: Date, extra: Partial<Ctx> = {}) => {
+    const { ctx, writes } = ctxFor();
+    const r = await step({ ...initialState(ndr()), lang: "en", stage: "confirming", pending: { kind: "reattempt", date, slot: "afternoon" } }, u({ intent: "yes" }), "yes", { ...ctx, now, ...extra });
+    return { r, writes };
+  };
+  it("a slot that has gone by is not booked; the customer picks another", async () => {
+    const evening = new Date("2026-12-21T14:30:00Z"); // 20:00 IST, the afternoon is over
+    const today = await late("2026-12-21", evening);
+    expect(today.writes).toEqual([]);
+    expect(today.r.state).toMatchObject({ stage: "collecting", pending: null, slots: {} });
+    expect(today.r.replies[0]).toMatch(/already passed today/);
+    const gone = await late("2026-12-21", new Date("2026-12-22T04:30:00Z"));
+    expect(gone.writes).toEqual([]);
+    expect(gone.r.replies[0]).toMatch(/from today up to 3 days ahead/);
+    expect((await late("2026-12-22", evening)).writes).toHaveLength(1);
+  });
+  it("a booking already sent before a crash is finished, whatever the time", async () => {
+    expect((await late("2026-12-21", new Date("2026-12-21T14:30:00Z"), { underWay: () => true })).writes).toHaveLength(1);
+  });
+  it("the reminder does not ask about a slot that has gone by", () => {
+    const s = { ...initialState(ndr()), lang: "en" as const, stage: "confirming" as const, pending: { kind: "reattempt" as const, date: "2026-12-21", slot: "morning" as const } };
+    expect(reminderText(s, MON)).toMatch(/To confirm/);
+    expect(reminderText(s, new Date("2026-12-21T08:30:00Z"))).toMatch(/already passed today/);
+  });
+});
+
 describe("languages", () => {
   it("answers in the nearest language the brand allows", async () => {
     const p = policy({ languages: ["en", "hinglish"] });
