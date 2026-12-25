@@ -236,7 +236,7 @@ double booking.
 
 | Rule from the brief | Where it is enforced | Can the model break it? |
 |---|---|---|
-| STOP opts out, no more messages | Rule check before any model call; suppression row; the TMS `opt-out` write; check-before-send on every outbound path, including reminders and human replies | No: the model is never asked |
+| STOP opts out, no more messages | Rule check before any model call; suppression row; the TMS `opt-out` write; check-before-send on every outbound path, including reminders and human replies | No for any wording in the STOP rules: the model is never asked. The model can only add an opt-out for other wordings |
 | Never promise refunds or discounts | Replies are templates; a final screen blocks any outbound text with money words and hands to ops | No: it writes no text |
 | No phone numbers or addresses in third-party AI logs | Masking before the model; the stored address is never in a prompt; log redaction (pino redact + text scrub) | Tested end to end in `safety.conversations.test.ts` |
 | Close politely on abuse | `abuse` intent ends the chat with a template and puts the case in the desk's queue; a model that labels abuse as STOP is overruled unless STOP words are present | — |
@@ -289,8 +289,9 @@ changes.
 - **Live updates.** The console is a React app on the same server. Conversation lists, transcripts, timelines and
   TMS writes update live over Server-Sent Events.
 - **Takeover takes a 10-minute lease**, renewed each time the person replies or acts. While someone holds it, the bot stays
-  silent. The bot's own turn re-reads the lease inside the lock before sending, so a takeover that lands mid-turn
-  stops the bot's reply. If the lease runs out, the worker ends the takeover within 30 seconds: an open conversation
+  silent. A bot turn checks the lease and then holds the conversation's lock until it has replied, and a takeover waits
+  for that lock. So a takeover that lands mid-turn starts right after that one reply, and the bot says nothing more.
+  If the lease runs out, the worker ends the takeover within 30 seconds: an open conversation
   goes back to the bot, which answers anything left unanswered and restarts the reminder, and one that needs a
   person goes back in the queue. Handing back does the same.
 - **Human actions** (re-attempt, address, prepaid, RTO, close) go through the same ledger and the same date and
@@ -336,7 +337,7 @@ only ever use the key's hash.
 | Customer replies after STOP | Stored, never answered |
 | Customer changes mind after a write | New decision number → new idempotency key → new write; the old one is never replayed |
 | Two messages arrive at once | Per-conversation lock serialises them |
-| Human takes over mid-turn | Lease re-checked inside the lock before sending |
+| Human takes over mid-turn | The turn in progress finishes; the takeover starts right after it, and the bot is silent from then on |
 | The customer's yes comes after the slot has gone by | Checked again at the yes: nothing is booked, and the customer picks another slot |
 | The customer answers after the case went to the desk for silence | The bot picks up from the question it was on, and the case leaves the queue |
 
@@ -364,7 +365,7 @@ only ever use the key's hash.
 
 ## Testing
 
-- **Unit and integration tests** (Vitest, 444): dialogue flows, date parsing, ledger behaviour against a fake TMS
+- **Unit and integration tests** (Vitest, 458): dialogue flows, date parsing, ledger behaviour against a fake TMS
   that loses responses and returns 429s and 5xx, store contract tests run against both stores, routes, takeover
   races, and an end-to-end safety suite with a scripted, deliberately fooled model.
 - **Load test** ([load.test.ts](server/tests/load.test.ts)): 2,000 NDRs through a TMS that fails and loses

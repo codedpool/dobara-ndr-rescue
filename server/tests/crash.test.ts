@@ -3,6 +3,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { validDates } from "../src/agent/dates.js";
 import { connect, runMigrations } from "../src/db/index.js";
 import { PgStore } from "../src/store/pg.js";
 import { FakeTms, type Fault } from "./helpers/fakeTms.js";
@@ -63,9 +64,10 @@ describe.runIf(process.env.PG_TEST === "1")("killed in the middle of a write", {
       // earlier runs left rows for the same made-up AWB: only this conversation counts
       const a = await boot();
       const { conversation_id: id } = await a.post("/api/eval/conversations", { awb: made.awb, tms_api_key: "crash-key" });
-      const asked = await a.post(`/api/eval/conversations/${id}/messages`, { text: "tomorrow evening or the day after tomorrow morning? let's say day after tomorrow morning" });
-      expect(asked.messages[0]!.text).toMatch(/confirm|day|time/i);
-      if (!/^To confirm/.test(asked.messages[0]!.text)) await a.post(`/api/eval/conversations/${id}/messages`, { text: "26 December morning" });
+      // the last day on offer is never a Sunday and never over, whatever day this runs
+      const day = new Date(`${validDates().at(-1)!}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+      const asked = await a.post(`/api/eval/conversations/${id}/messages`, { text: `${day} morning` });
+      expect(asked.messages[0]!.text).toMatch(/^To confirm/);
 
       tms.queueFaults(fault);
       const hung = new Promise<void>((ok) => { tms.onHang = ok; });

@@ -28,12 +28,12 @@ The RTO, re-attempt, time and cost targets are the client's; the rest, and the d
 | Re-attempt success | Re-attempts booked through the agent that end delivered on that attempt | over 70% |
 | Rescued % (leading) | Contacted customers whose confirmed fix (new slot, corrected address, prepaid switch) the TMS accepted; an RTO is a resolution, not a rescue | up week on week |
 | Contact within 30 min | First message within 30 minutes of the failed attempt, counting only sending hours (07:00 to 21:00 IST) | over 90% |
-| Time to resolve | Median from first message to the TMS accepting the outcome; p90 also shown | under 2 h |
+| Time to resolve | Median from first message to the TMS accepting the outcome | under 2 h |
 | Cost per rescue | (model cost + messages × rate + 18% GST) ÷ rescued | at most ₹10 |
 | Guardrails | Double bookings, messages after STOP, money promises | 0 |
 | Wrong reschedules | Re-attempts booked for the wrong day or slot | under 1% |
 
-The console shows all but RTO rate and re-attempt success, which need delivery outcomes the sandbox lacks. The rate (₹0.12 a message + GST) is assumed until the WhatsApp provider's rate card is known.
+The console shows rescued %, contact within 30 minutes, median time to resolve and cost per rescue. RTO rate and re-attempt success need delivery outcomes the sandbox lacks, wrong reschedules come from the desk's daily audit, and the guardrails are held by tests on every push. The rate (₹0.12 a message + GST) is assumed until the WhatsApp provider's rate card is known.
 
 ## Scope
 

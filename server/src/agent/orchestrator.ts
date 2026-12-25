@@ -173,7 +173,7 @@ export class Orchestrator {
 
   private async sendOpener(conv: ConversationRecord, ctx: NdrContext, now: Date): Promise<TurnResult> {
     const policy = this.policyFor(ctx.brand);
-    const text = buildOpener(ctx, now, policy);
+    const text = this.screen([buildOpener(ctx, now, policy)], conv.state.lang ?? "en").texts[0]!;
     await this.store.addMessage({ conversationId: conv.id, role: "agent", text, meta: { kind: "opener" } });
     await this.store.addTimeline({ awb: conv.awb, conversationId: conv.id, type: "contact_made", detail: { slaMinutes: Math.round((now.getTime() - conv.startedAt.getTime()) / 60_000) } });
     // the brand keeps address changes with its own people: the customer knows, now the desk takes over

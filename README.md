@@ -101,11 +101,11 @@ Everything in the brief is built and working on the live link.
 | **M1 Discovery** | Done | [docs/discovery.md](docs/discovery.md): users, success metrics with targets, scope, decisions, risks, week-1 plan |
 | **M2 TMS integration** | Live | Polls open NDRs into an idempotent inbox; 26 req/min per key, 8 of them reserved for live chats; retries with backoff and `Retry-After`; typed responses |
 | **M3 Conversation agent** | Live | Opener per failure reason in the customer's language; collects slot, address (house, landmark, serviceable pincode), prepaid or return; confirms back before acting; one reminder, one voice call, then ops; polite close on refusal or abuse |
-| **M4 Write-back** | Live | Every write: look at the shipment first, record intent, send with an idempotency key, settle a lost response by reading the shipment back, reconcile leftovers. Never writes over a return |
+| **M4 Write-back** | Live | Every write: look at the shipment first, record intent, send with an idempotency key, settle a lost response by reading the shipment back, reconcile leftovers. Never writes over a return it can see on the shipment |
 | **M5 Ops console** | Live | Live queue with filters, transcript, shipment timeline, TMS writes; take over and reply as support; human actions through the same rules; metrics with cost per rescued shipment |
 | **M6 Safety** | Live | PII masked before the model and in logs; replies are templates and a final screen blocks money words; STOP is handled by rules before the model and stops every outbound path |
 | **Bonus: voice call** | Live | A customer who stays silent after the reminder gets a call from the agent, in the browser, in their language. They can talk, type or decline. It runs the same dialogue, rules and ledger as the chat |
-| **Bonus: pincode check** | Live | An address is only accepted once the TMS calls its pincode serviceable; the desk sees the same check as it types |
+| **Bonus: pincode check** | Live | An address is only accepted once the TMS calls its pincode serviceable (if the TMS can't be reached, the write itself is what checks it); the desk sees the same check as it types |
 | **Bonus: scripts** | Live | Replies in Tamil and Devanagari script, following whichever script the customer writes in |
 | **Good to have** | Live | Per-brand tone, languages, allowed actions and calls, with a live preview at `/console/brands`; an eval harness with confidence ranges and cost per rescue |
 
@@ -217,7 +217,7 @@ Every setting, with its default, is in [.env.example](.env.example). The ones th
 ### Tests and evals
 
 ```bash
-npm test                                         # 444 tests, no network
+npm test                                         # 458 tests, no network
 npm run typecheck
 PG_TEST=1 DATABASE_URL=postgres://... npm test   # adds the store tests and the kill test on Postgres
 ```

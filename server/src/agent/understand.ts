@@ -92,7 +92,7 @@ export interface Usage {
   latencyMs: number;
 }
 
-/** USD per 1M tokens: input, cached input, output. Approximate list prices, see docs/costs.md. */
+/** USD per 1M tokens: input, cached input, output. Approximate list prices. */
 const PRICES: Record<string, [number, number, number]> = {
   "gpt-6-luna": [0.1, 0.01, 0.5],
   "gpt-5.4-nano": [0.2, 0.02, 1.25],
