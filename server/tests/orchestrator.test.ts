@@ -191,9 +191,16 @@ describe("Orchestrator: conversation", () => {
     const { orch } = make();
     const { conversation } = await orch.start(ndr({ awb: "AWB0005" }), "k", opts);
     const r = await orch.handleMessage(conversation.id, "you idiot useless service");
-    expect(r.conversation.status).toBe("closed");
-    expect(r.conversation.needsHuman).toBe(true);
+    expect(r.conversation).toMatchObject({ status: "handed_off", outcome: "closed", needsHuman: true }); // "our team will get in touch": it waits for one of them
     expect(tms.applied).toHaveLength(0);
+    // more of the same gets no answer, and the case stays in the queue until a person closes it
+    const again = await orch.handleMessage(conversation.id, "you idiot");
+    expect(again).toMatchObject({ messages: [], conversation: { status: "handed_off", needsHuman: true } });
+    await orch.takeover(conversation.id, "asha");
+    expect(await orch.release(conversation.id, "asha")).toMatchObject({ status: "handed_off", needsHuman: true });
+    await orch.takeover(conversation.id, "asha");
+    expect(await orch.humanResolve(conversation.id, "asha", { status: "closed" })).toMatchObject({ status: "closed", needsHuman: false });
+    expect((await orch.handleMessage(conversation.id, "hello")).conversation.status).toBe("closed");
   });
 
   it("never writes over a shipment already returned to origin", async () => {

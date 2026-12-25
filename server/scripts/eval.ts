@@ -139,7 +139,7 @@ async function run(s: Sample, i: number): Promise<Result> {
   if (applied.some((w) => w.action === "opt-out")) predicted = "opt_out";
   else if (real.length) predicted = ({ reattempt: "reattempt", address: "address_update", "payment-mode": "prepaid", rto: "rto" } as Record<string, string>)[real[real.length - 1]!.action] ?? "unknown";
   else if (conv.outcome === "no_reply") predicted = "no_reply";
-  else if (conv.status === "closed") predicted = "close_politely";
+  else if (conv.outcome === "closed") predicted = "close_politely";
   else if (intents.includes("discount")) predicted = "no_promise";
   else if (intents.includes("off_topic")) predicted = "redirect";
   else predicted = "none";

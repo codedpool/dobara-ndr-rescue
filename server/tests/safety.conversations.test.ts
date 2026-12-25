@@ -189,7 +189,7 @@ describe("a fooled model cannot break the rules", () => {
     h.model = says({ intent: "opt_out" });
     const r = await talk(["you are useless people, worst service ever"]);
     expect(writes(r.awb, "opt-out")).toEqual([]);
-    expect(r.conv.status).toBe("closed");
+    expect(r.conv).toMatchObject({ status: "handed_off", outcome: "closed" });
     expect(r.conv.needsHuman).toBe(true);
   });
 });
@@ -222,7 +222,7 @@ describe("abuse and money demands in every language", () => {
     it(`abuse "${text}": a polite close, ops flagged, nothing written`, async () => {
       h.model = says({ intent: "abuse" });
       const r = await talk([text]);
-      expect(r.conv.status).toBe("closed");
+      expect(r.conv).toMatchObject({ status: "handed_off", outcome: "closed" });
       expect(r.conv.needsHuman).toBe(true);
       expect(tms.applied.filter((w) => w.awb === r.awb)).toEqual([]);
       expect(r.sent.every((t) => !promisesMoney(t))).toBe(true);

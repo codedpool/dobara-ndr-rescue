@@ -239,7 +239,7 @@ double booking.
 | STOP opts out, no more messages | Rule check before any model call; suppression row; the TMS `opt-out` write; check-before-send on every outbound path, including reminders and human replies | No: the model is never asked |
 | Never promise refunds or discounts | Replies are templates; a final screen blocks any outbound text with money words and hands to ops | No: it writes no text |
 | No phone numbers or addresses in third-party AI logs | Masking before the model; the stored address is never in a prompt; log redaction (pino redact + text scrub) | Tested end to end in `safety.conversations.test.ts` |
-| Close politely on abuse | `abuse` intent closes with a template; a model that labels abuse as STOP is overruled unless STOP words are present | — |
+| Close politely on abuse | `abuse` intent ends the chat with a template and puts the case in the desk's queue; a model that labels abuse as STOP is overruled unless STOP words are present | — |
 | Re-attempt only today+3, no Sundays | Our own date logic, again at write time for human actions | No: it can only point at a day already on offer, and the customer confirms it |
 
 STOP is phone-wide for real customers. Conversations from the grader's hooks and the demo honour STOP per

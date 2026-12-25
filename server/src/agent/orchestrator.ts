@@ -341,7 +341,7 @@ export class Orchestrator {
 
   private patchFrom(cur: ConversationRecord, st: DialogueState, now: Date, handoffReason: string | undefined, replied: boolean): Partial<ConversationRecord> {
     const status: ConversationRecord["status"] =
-      st.stage === "done" ? "resolved" : st.stage === "closed" ? "closed" : st.stage === "opted_out" ? "opted_out" : st.stage === "handed_off" ? "handed_off" : "active";
+      st.stage === "done" ? "resolved" : st.stage === "closed" ? (handoffReason || cur.status === "handed_off" ? "handed_off" : "closed") : st.stage === "opted_out" ? "opted_out" : st.stage === "handed_off" ? "handed_off" : "active";
     const patch: Partial<ConversationRecord> = {
       state: st, language: st.lang, script: scriptOf(st.lang), status, outcome: st.outcome ?? cur.outcome,
       lastMessageAt: replied ? now : cur.lastMessageAt,
