@@ -236,6 +236,9 @@ export class Orchestrator {
       cur = await this.lapse(cur, now);
     }
 
+    // they went quiet, the desk got it, and now they answer: the agent picks up from the question it was on
+    if (cur.status === "no_reply" && !stop) cur = await this.store.updateConversation(cur.id, this.reopened(cur));
+
     // wall-clock deadlines (the injectable clock is for calendar logic, not for timeouts)
     const startedMs = Date.now();
     const budget = this.deps.turnBudgetMs ?? 25_000;
@@ -516,12 +519,20 @@ export class Orchestrator {
       // the agent picks the conversation up again from the question it was on
       conv = await this.store.updateConversation(conv.id, {
         mode: "bot", humanOwner: null, leaseUntil: null, needsHuman: false, needsHumanReason: null,
-        ...(conv.status === "no_reply" ? { status: "active" as const, outcome: null, state: { ...conv.state, stage: conv.state.pending ? ("confirming" as const) : ("collecting" as const), outcome: null } } : {}),
+        ...(conv.status === "no_reply" ? this.reopened(conv) : {}),
       });
       return this.ring(conv, by.trigger, by.trigger === "ops" ? by.agent : null, now);
     });
     this.announceConv(out.conversation);
     return out;
+  }
+
+  /** A conversation given up on after silence, back where it was. */
+  private reopened(conv: ConversationRecord): Partial<ConversationRecord> {
+    return {
+      status: "active", outcome: null, needsHuman: false, needsHumanReason: null,
+      state: { ...conv.state, stage: conv.state.pending ? "confirming" : "collecting", outcome: null },
+    };
   }
 
   async answerCall(conversationId: string): Promise<{ conversation: ConversationRecord; call: CallRecord }> {

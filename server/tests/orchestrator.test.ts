@@ -418,3 +418,16 @@ describe("Orchestrator: errors", () => {
     await expect(orch.handleMessage("00000000-0000-0000-0000-000000000000", "hi")).rejects.toMatchObject({ code: "not_found" });
   });
 });
+describe("Orchestrator: an answer after we gave up", () => {
+  it("the agent picks up where it was, and the case leaves the queue", async () => {
+    clock = new Date("2026-12-22T05:00:00Z");
+    const { orch } = make();
+    const { conversation: c } = await orch.start(ndr({ awb: "AWB0035" }), "k", opts);
+    await orch.tick(c.id, { force: true });
+    expect((await orch.tick(c.id, { force: true })).conversation.status).toBe("no_reply");
+    const r = await orch.handleMessage(c.id, "haan kal shaam bhej do");
+    expect(r.messages[0]).toMatch(/23 Dec/);
+    expect(r.conversation).toMatchObject({ status: "active", needsHuman: false, outcome: null });
+    expect((await orch.handleMessage(c.id, "haan")).conversation).toMatchObject({ status: "resolved", outcome: "reattempt" });
+  });
+});

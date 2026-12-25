@@ -336,6 +336,7 @@ only ever use the key's hash.
 | Two messages arrive at once | Per-conversation lock serialises them |
 | Human takes over mid-turn | Lease re-checked inside the lock before sending |
 | The customer's yes comes after the slot has gone by | Checked again at the yes: nothing is booked, and the customer picks another slot |
+| The customer answers after the case went to the desk for silence | The bot picks up from the question it was on, and the case leaves the queue |
 
 ## Trade-offs
 
