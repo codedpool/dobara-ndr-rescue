@@ -127,8 +127,32 @@ function findPhrases(text: string, phrases: string[]): { pos: number; end: numbe
   return found.sort((a, b) => a.pos - b.pos);
 }
 
+/**
+ * "kal" is both tomorrow and yesterday; the verb tells which. "kal koi nahi aaya tha, shaam ko aa jao" is about
+ * yesterday, so that clause says nothing about when to come, and neither does its time of day. A clause ends at
+ * punctuation, another day, a joining word, or a verb that asks for something ("kal bhej do").
+ */
+const CLAUSE_END = "[,.;!?\\n।]|(?<![\\p{L}\\p{M}])(?:kal|aaj|parso|aur|lekin|magar|isliye|agar|to|toh|but|and|so|(?:aa|bhej|kar|de|le)\\s*(?:do|dena|dijiye|jao|jana|lo|lena)|bhejo|bhejna|karo|karna|aao|aana|aaiye|\\p{L}+(?:ega|egi|enge|unga|ungi)|कल|आज|परसों|और|लेकिन|मगर|इसलिए|अगर|तो|भेज\\S*|कर\\s*(?:दो|देना|दीजिए)|आ\\s*(?:जाओ|जाना|जाइए)|आना|आइए)(?![\\p{L}\\p{M}])";
+const PAST_VERB = "(?<![\\p{L}\\p{M}])(?:tha|thi|(?:nahi|nahin|nhi|pe|par|aaye|aye|gaye|bole|mile)\\s+the|(?:aaya|aya|aayi|ayi|mila|mili|uthaya)(?!\\s+(?:to|toh|hai)(?![a-z]))|था|थी|थे|(?:आया|आई|आयी|मिला|उठाया)(?!\\s+(?:तो|है)))(?![\\p{L}\\p{M}])";
+const DAY_SAID = /(?<![\p{L}\p{M}])(?:kal|aaj|कल|आज)(?![\p{L}\p{M}])/giu;
+const YESTERDAY = /(?<![\p{L}\p{M}])(?:yesterday(?:\s+(?:morning|afternoon|evening|night))?|last\s+night)(?![\p{L}\p{M}])/giu;
+
+/** The message without what it says about yesterday, or about earlier today ("aaj ghar pe nahi tha"). Blanked, not cut, so positions stay the same. */
+export function withoutYesterday(raw: string): string {
+  let text = raw.normalize("NFC").replace(YESTERDAY, (m) => " ".repeat(m.length));
+  for (const m of [...text.matchAll(DAY_SAID)]) {
+    const rest = text.slice(m.index + m[0].length);
+    const past = new RegExp(PAST_VERB, "iu").exec(rest);
+    const end = new RegExp(CLAUSE_END, "iu").exec(rest);
+    if (!past || (end && end.index < past.index)) continue;
+    const upTo = m.index + m[0].length + past.index + past[0].length;
+    text = text.slice(0, m.index) + " ".repeat(upTo - m.index) + text.slice(upTo);
+  }
+  return text;
+}
+
 /** Lower case, ASCII digits, and the Tamil "-day" suffix in Latin letters dropped ("budhan kizhamai", "viyazhakizhamai"). */
-const dayText = (raw: string) => normalizeDigits(raw.normalize("NFC").toLowerCase()).replace(/(?<=[a-z])\s*(?:k|g)?(?:k|g)izh?amai\b/g, " ");
+const dayText = (raw: string) => normalizeDigits(withoutYesterday(raw).toLowerCase()).replace(/(?<=[a-z])\s*(?:k|g)?(?:k|g)izh?amai\b/g, " ");
 
 export type DayResult =
   | { ok: true; date: string; offset: number }
@@ -291,7 +315,7 @@ const slotOfHour = (h: number): Slot => (h < 12 ? "morning" : h < 17 ? "afternoo
 const slotOfBareHour = (h: number): Slot | null => (h >= 8 && h <= 11 ? "morning" : h === 12 || (h >= 1 && h <= 4) ? "afternoon" : h >= 5 && h <= 7 ? "evening" : null);
 
 const SLOT_SPELLINGS = foldTable(SLOT_WORDS);
-const slotText = (raw: string) => respell(normalizeDigits(raw.normalize("NFC").toLowerCase()), SLOT_SPELLINGS);
+const slotText = (raw: string) => respell(normalizeDigits(withoutYesterday(raw).toLowerCase()), SLOT_SPELLINGS);
 
 /** A time that can be read two ways: a clock hour, or a time of day in a sentence that also rules something out. */
 export function slotIsSoft(raw: string): boolean {

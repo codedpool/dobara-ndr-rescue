@@ -147,3 +147,27 @@ describe("how customers actually write days and times", () => {
     expect(slotMentions("kal shaam")).toEqual(["evening"]);
   });
 });
+
+describe("kal: tomorrow, or yesterday", () => {
+  const MONDAY = new Date("2026-12-21T04:30:00Z");
+  const at = (t: string) => parseDay(t, MONDAY);
+  it("a past verb makes it yesterday, so it is no day to come on", () => {
+    for (const t of ["kal koi nahi aaya tha, shaam ko aa jao", "kal koi nahi aaya tha shaam ko aa jao", "kal main ghar pe nahi tha", "kal delivery boy aaya hi nahi tha", "kal bhai aaya par main soya tha", "कल कोई नहीं आया था, शाम को आ जाओ", "कल मैं घर पर नहीं था"]) {
+      expect(at(t), t).toEqual({ ok: false, reason: "none" });
+    }
+  });
+  it("the day they do ask for still counts, and yesterday's time of day does not", () => {
+    expect(at("kal koi nahi aaya tha, aaj bhej do")).toMatchObject({ ok: true, date: "2026-12-21" });
+    expect(at("kal nahi tha ghar pe, kal bhej do")).toMatchObject({ ok: true, date: "2026-12-22" });
+    expect(at("कल कोई नहीं आया था, परसों भेज दो")).toMatchObject({ ok: true, date: "2026-12-23" });
+    expect(parseSlot("kal shaam ko koi nahi aaya tha, aaj bhej do")).toBeNull();
+    expect(slotMentions("yesterday evening nobody came, send it tomorrow morning")).toEqual(["morning"]);
+    expect(parseSlot("kal koi nahi aaya tha, shaam ko aa jao")).toBe("evening");
+  });
+  it("tomorrow stays tomorrow", () => {
+    for (const t of ["kal bhej do", "kal shaam ko aa jao, aaj ghar pe nahi tha", "kal bhej do aaj main ghar pe nahi tha", "kal the evening slot please", "aaj time nahi tha to kal subah", "maine bola tha kal aana", "kal aaya to le lunga", "कल भेज दो, आज घर पर नहीं था", "कल सुबह"]) {
+      expect(at(t), t).toMatchObject({ ok: true, date: "2026-12-22" });
+    }
+  });
+});
+

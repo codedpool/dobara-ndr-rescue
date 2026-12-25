@@ -1,5 +1,5 @@
 import type { ReasonCode, Slot } from "../tms/types.js";
-import { classify, istNow, namesADay, parseDay, parseDayPhrase, parseSlot, slotHasPassed, slotIsSoft, slotMentions, validDates, type DayResult } from "./dates.js";
+import { classify, istNow, namesADay, parseDay, parseDayPhrase, parseSlot, slotHasPassed, slotIsSoft, slotMentions, validDates, withoutYesterday, type DayResult } from "./dates.js";
 import { datesList, dateLabel, missingList, render, SLOT_LABEL, type Lang, type P, type TplKey } from "./i18n.js";
 import { allows, fitLang, type BrandPolicy } from "./brand.js";
 import { normalizeDigits } from "./pii.js";
@@ -171,7 +171,7 @@ function readDay(text: string, u: Understanding, now: Date, known: boolean): Day
   const fromText = parseDay(text, now);
   if (fromText.ok || fromText.reason !== "none") return fromText;
   // the model's phrase only counts if the customer actually wrote it: a fooled model cannot pick a day
-  const phrase = groundedIn(u.datePhrase, text);
+  const phrase = groundedIn(u.datePhrase, withoutYesterday(text));
   if (!phrase) return fromText;
   const read = parseDayPhrase(phrase, now);
   if (read.ok || read.reason !== "none") return read;
