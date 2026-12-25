@@ -95,6 +95,7 @@ function Login({ onIn }: { onIn: (name: string) => void }) {
             <span>Desk password</span>
             <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
           </label>
+          <p className="hint">Trying the demo? Use any name and the password <strong>Dobara@123</strong>.</p>
           {error && <p className="error" role="alert">{error}</p>}
           <button className="btn btn-primary btn-big" disabled={busy || !name.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
         </div>
